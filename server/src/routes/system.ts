@@ -107,6 +107,7 @@ export async function registerSystemRoutes(app: FastifyInstance, ctx: AppContext
       patch.maxPlaylistItems = clampInt(body.maxPlaylistItems, 1, 500, 300);
     }
     if (body.organizeByProvider !== undefined) patch.organizeByProvider = Boolean(body.organizeByProvider);
+    if (body.enableCookie !== undefined) patch.enableCookie = Boolean(body.enableCookie);
     if (typeof body.cookie === 'string') {
       // 保留换行：解析器同时支持多行 Cookie 头和 Netscape cookies.txt
       patch.cookie = body.cookie.trim().slice(0, 16384);
@@ -131,5 +132,32 @@ export async function registerSystemRoutes(app: FastifyInstance, ctx: AppContext
     const settings = ctx.store.publicSettings();
     ctx.hub.broadcast('settings', settings);
     return { settings, system: buildSystem(ctx) };
+  });
+
+  /** 检查一段 Cookie（或设置里已保存的 Cookie）实际会怎么被使用 */
+  app.post('/api/cookies/inspect', async (request, reply) => {
+    const body = (request.body ?? {}) as { cookie?: string; urls?: string[] | string };
+    const urls = Array.isArray(body.urls)
+      ? body.urls
+      : typeof body.urls === 'string'
+        ? body.urls.split(/\r?\n/)
+        : [];
+    try {
+      const cookie = ctx.service.inspectCookie(body.cookie, urls);
+      return { cookie };
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  /** 向 B 站实际确认登录态 */
+  app.post('/api/cookies/verify', async (request, reply) => {
+    const body = (request.body ?? {}) as { cookie?: string };
+    try {
+      const cookie = await ctx.service.verifyCookie(body.cookie);
+      return { cookie };
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+    }
   });
 }

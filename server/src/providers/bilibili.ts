@@ -1,8 +1,8 @@
 import type { DownloadOptions, ExpandResult, MediaItem, Settings } from '../types.js';
-import { cookieHeader, ensureCookieFile, writeBatchCookieFile } from '../lib/cookies.js';
+import { cookieHeaderFromAnalysis } from '../lib/cookies.js';
 import { mapLimit } from '../lib/util.js';
-import type { ProviderContext } from './types.js';
-import { YtDlpProvider } from './ytdlpProvider.js';
+import type { CookieReport, CookieUsage, ProviderContext, ProviderRunResult } from './types.js';
+import { YtDlpProvider, cookieUsageNote } from './ytdlpProvider.js';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -190,7 +190,7 @@ export class BilibiliProvider extends YtDlpProvider {
     const timeout = AbortSignal.timeout(8000);
     const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
     try {
-      const cookie = cookieHeader(ctx.cookie?.trim() || ctx.settings.cookie);
+      const cookie = ctx.cookieAnalysis ? cookieHeaderFromAnalysis(ctx.cookieAnalysis) : null;
       const response = await fetch(
         `https://api.bilibili.com/x/web-interface/view?bvid=${encodeURIComponent(bvid)}`,
         {
@@ -251,6 +251,11 @@ export class BilibiliProvider extends YtDlpProvider {
     return this.authArgs(ctx);
   }
 
+  /** B 站所有请求都要带 Referer；登录态走专属 cookies.txt（域固定 .bilibili.com） */
+  private authArgs(ctx: ProviderContext): string[] {
+    return ['--add-header', 'Referer:https://www.bilibili.com/', ...this.authPlan(ctx).args];
+  }
+
   protected override subtitleLangs(): string {
     return 'zh-CN,zh-Hans,zh-Hant,zh,ai-zh,ai-en,en,en-US';
   }
@@ -271,18 +276,94 @@ export class BilibiliProvider extends YtDlpProvider {
     return fallback;
   }
 
-  private authArgs(ctx: ProviderContext): string[] {
-    const args: string[] = ['--add-header', 'Referer:https://www.bilibili.com/'];
-    const batchCookie = ctx.cookie?.trim();
-    let cookieFile = ctx.cookieFile;
-    if (!cookieFile && batchCookie && ctx.batchId) {
-      cookieFile = writeBatchCookieFile(batchCookie, ctx.batchId) ?? undefined;
+  private authPlan(ctx: ProviderContext): { args: string[]; usage: CookieUsage } {
+    const analysis = ctx.cookieAnalysis;
+    const names = analysis?.applicable.map((pair) => pair.name) ?? [];
+    const sessdata = analysis?.hasSessdata;
+
+    if (!analysis || analysis.error || analysis.applicable.length === 0) {
+      return { args: [], usage: { attached: false, sessdata, names, note: cookieUsageNote(ctx) } };
     }
-    if (!cookieFile) {
-      cookieFile = ensureCookieFile(batchCookie || ctx.settings.cookie) ?? undefined;
+    if (!ctx.cookieFile) {
+      return {
+        args: [],
+        usage: {
+          attached: false,
+          sessdata,
+          names,
+          note: 'Cookie 文件写入失败，未发送',
+        },
+      };
     }
-    if (cookieFile) args.push('--cookies', cookieFile);
-    return args;
+    return {
+      args: ['--cookies', ctx.cookieFile],
+      usage: { domain: '.bilibili.com', attached: true, sessdata, names },
+    };
+  }
+
+  override cookieReport(_item: MediaItem, ctx: ProviderContext): CookieReport {
+    return { source: ctx.cookieSource ?? 'none', ...this.authPlan(ctx).usage };
+  }
+
+  /**
+   * 用 B 站 nav 接口确认 Cookie 是否真的处于登录态。
+   * SESSDATA 可能是过期 / 残缺的，这一步能把“填了 Cookie 但没用上”变成明确提示。
+   */
+  async verifyAuth(_url: string, ctx: ProviderContext): Promise<ProviderRunResult | undefined> {
+    const analysis = ctx.cookieAnalysis;
+    if (!analysis || analysis.error || analysis.applicable.length === 0) return undefined;
+    const cookie = cookieHeaderFromAnalysis(analysis);
+    if (!cookie) return undefined;
+
+    const timeout = AbortSignal.timeout(8000);
+    const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+    try {
+      const response = await fetch('https://api.bilibili.com/x/web-interface/nav', {
+        signal,
+        headers: {
+          'User-Agent': UA,
+          Referer: 'https://www.bilibili.com/',
+          Cookie: cookie,
+        },
+      });
+      if (!response.ok) {
+        return {
+          login: {
+            authenticated: false,
+            sessdata: analysis.hasSessdata,
+            error: `登录校验接口返回 HTTP ${response.status}`,
+          },
+        };
+      }
+      const json = (await response.json()) as {
+        code?: number;
+        message?: string;
+        data?: { isLogin?: boolean; uname?: string; mid?: number };
+      };
+      const authenticated = json.code === 0 && json.data?.isLogin === true;
+      return {
+        login: {
+          authenticated,
+          username: authenticated ? json.data?.uname : undefined,
+          mid: authenticated ? json.data?.mid : undefined,
+          sessdata: analysis.hasSessdata,
+          error: authenticated
+            ? undefined
+            : analysis.hasSessdata
+              ? json.message || 'Cookie 已过期或不是当前账号的登录态'
+              : 'Cookie 中没有 SESSDATA，B 站视为未登录',
+        },
+      };
+    } catch (error) {
+      if (ctx.signal?.aborted) return undefined;
+      return {
+        login: {
+          authenticated: false,
+          sessdata: analysis.hasSessdata,
+          error: `无法连接 B 站登录校验接口：${error instanceof Error ? error.message : String(error)}`,
+        },
+      };
+    }
   }
 
   outputDir(settings: Settings): string {

@@ -29,6 +29,41 @@ export type TaskStatus =
   | 'failed'
   | 'canceled';
 
+export type CookieFormatKind = 'header' | 'value' | 'netscape' | 'json' | 'empty' | 'invalid';
+export type CookieSourceKind = 'batch' | 'settings' | 'none';
+
+/** 站点侧确认的登录态（目前只有 B 站会校验） */
+export interface TaskLoginInfo {
+  authenticated: boolean;
+  username?: string;
+  mid?: number;
+  /** Cookie 里是否含 SESSDATA */
+  sessdata: boolean;
+  error?: string;
+}
+
+/** 这次任务实际是如何使用 Cookie 的，用于在任务行上展示 */
+export interface TaskCookieInfo {
+  source: CookieSourceKind;
+  format: CookieFormatKind;
+  /** 是否真的把 Cookie 传给了 yt-dlp */
+  attached: boolean;
+  /** 是否含 SESSDATA（B 站登录的关键条目） */
+  sessdata?: boolean;
+  /** 实际附带的条目名，永远不包含值 */
+  names: string[];
+  count: number;
+  /** Cookie 生效的域 */
+  domain?: string;
+  /** 未生效 / 降级的原因 */
+  note?: string;
+  /** 是否已向站点校验过登录态 */
+  checked?: boolean;
+  login?: TaskLoginInfo;
+  /** 解析过程中的提醒 */
+  warnings?: string[];
+}
+
 export interface TaskProgress {
   percent: number;
   downloadedBytes: number;
@@ -61,6 +96,10 @@ export interface DownloadTask {
   errorDetail?: string;
   logTail?: string;
   options: DownloadOptions;
+  /** 本任务实际使用的 Cookie（来源、条目、登录校验结果） */
+  cookie?: TaskCookieInfo;
+  /** 本任务专属的 cookies.txt；仅在执行期间存在 */
+  cookieFile?: string;
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
@@ -91,6 +130,8 @@ export interface Settings {
   maxPlaylistItems: number;
   /** B 站 SESSDATA 或完整 Cookie 字符串 */
   cookie: string;
+  /** 总开关：关闭后任何站点都不发送 Cookie */
+  enableCookie: boolean;
   ffmpegPath: string;
   ytdlpPath: string;
   pythonPath: string;

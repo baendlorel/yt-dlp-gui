@@ -68,6 +68,12 @@ export const api = {
       json({ urls, limit, ...(cookie?.trim() ? { cookie } : {}) }),
     ),
 
+  inspectCookie: (cookie: string, urls: string[] = []) =>
+    request<{ cookie: import('./types').TaskCookieInfo }>('/api/cookies/inspect', json({ cookie, urls })),
+
+  verifyCookie: (cookie: string) =>
+    request<{ cookie: import('./types').TaskCookieInfo }>('/api/cookies/verify', json({ cookie })),
+
   cancelTask: (id: string) =>
     request<{ ok: boolean }>(`/api/tasks/${encodeURIComponent(id)}/cancel`, json({})),
 

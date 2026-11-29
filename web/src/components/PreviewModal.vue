@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import AppIcon from './AppIcon.vue';
+import CookieBadge from './CookieBadge.vue';
 import { api } from '../api';
 import { toast } from '../store';
 import { formatDuration } from '../format';
@@ -118,6 +119,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
               </span>
             </label>
             <span class="status-pill" data-status="queued">{{ group.providerLabel }}</span>
+          </div>
+
+          <div v-if="group.cookie || group.login" class="preview-cookie-row">
+            <CookieBadge :info="group.cookie" compact />
+            <span v-if="group.cookie?.note && !group.cookie.attached" class="muted">{{ group.cookie.note }}</span>
           </div>
 
           <div v-if="group.error" class="preview-group-error">

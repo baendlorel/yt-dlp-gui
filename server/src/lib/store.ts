@@ -28,6 +28,7 @@ export function defaultSettings(): Settings {
     ytdlpPath: '',
     pythonPath: '',
     organizeByProvider: true,
+    enableCookie: true,
   };
 }
 
@@ -44,6 +45,7 @@ function sanitizeSettings(input: Partial<Settings> | undefined): Settings {
     ytdlpPath: typeof input.ytdlpPath === 'string' ? input.ytdlpPath.trim() : '',
     pythonPath: typeof input.pythonPath === 'string' ? input.pythonPath.trim() : '',
     organizeByProvider: input.organizeByProvider !== false,
+    enableCookie: input.enableCookie !== false,
   };
 }
 

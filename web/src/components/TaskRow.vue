@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import AppIcon from './AppIcon.vue';
+import CookieBadge from './CookieBadge.vue';
 import { api } from '../api';
 import { pct, formatBytes, formatDuration, formatEta, formatSpeed, fileNameOf } from '../format';
 import { STATUS_TEXT, isActiveStatus, toast } from '../store';
@@ -116,6 +117,7 @@ function remove(): void {
       <div class="task-title" :title="task.title">{{ task.title }}</div>
       <div class="task-sub">
         <span class="badge" :class="{ generic: task.providerId !== 'bilibili' }">{{ task.providerLabel }}</span>
+        <CookieBadge :info="task.cookie?.attached ? task.cookie : undefined" compact />
         <span v-for="(part, index) in subtitle" :key="index" class="truncate" :title="part">{{ part }}</span>
         <span
           class="status-pill"

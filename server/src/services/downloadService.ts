@@ -1,17 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import type {
   BatchError,
   DownloadBatch,
   DownloadOptions,
   DownloadTask,
   MediaItem,
+  TaskCookieInfo,
+  TaskLoginInfo,
   TaskProgress,
 } from '../types.js';
 import { normalizeOptions } from '../types.js';
+import { config } from '../config.js';
 import { getEngine, type Engine } from '../lib/engine.js';
-import { removeBatchCookieFile, removeCookieFile, writeTempCookieFile } from '../lib/cookies.js';
+import {
+  cookieHost,
+  removeCookieFile,
+  resolveCookieInput,
+  taskCookieFile,
+  tempCookieFile,
+  type CookieAnalysis,
+  type CookieResolution,
+} from '../lib/cookies.js';
 import { runStreaming } from '../lib/ytdlp.js';
 import { mapLimit, newId, truncate } from '../lib/util.js';
 import type { StateStore } from '../lib/store.js';
@@ -37,6 +49,10 @@ export interface PreviewGroup {
   items: MediaItem[];
   truncated?: boolean;
   error?: string;
+  /** 本次解析实际使用的 Cookie */
+  cookie?: TaskCookieInfo;
+  /** 站点侧确认的登录态（B 站） */
+  login?: TaskLoginInfo;
 }
 
 const VIDEO_EXT = new Set(['.mp4', '.mkv', '.webm', '.flv', '.mov', '.m4v', '.ts', '.m4a', '.mp3', '.opus', '.flac']);
@@ -45,6 +61,8 @@ export class DownloadService {
   private readonly batchAborts = new Map<string, AbortController>();
   private readonly batchCookies = new Map<string, string>();
   private readonly lastEmit = new Map<string, number>();
+  /** 每个批次只向站点校验一次登录态 */
+  private readonly loginChecks = new Map<string, Map<string, Promise<TaskLoginInfo | undefined>>>();
 
   constructor(
     private readonly store: StateStore,
@@ -52,6 +70,39 @@ export class DownloadService {
     private readonly hub: EventHub,
     private readonly registry: ProviderRegistry,
   ) {}
+
+  // ── Cookie 解析 ─────────────────────────────────────────
+
+  private cookieInfoFromResolution(
+    resolution: CookieResolution,
+    login?: TaskLoginInfo,
+  ): TaskCookieInfo {
+    const analysis = resolution.analysis;
+    const attached = analysis.applicable.length > 0 && !analysis.error;
+    return {
+      source: resolution.source,
+      format: analysis.format,
+      attached,
+      sessdata: analysis.hasSessdata,
+      names: analysis.applicable.map((pair) => pair.name),
+      count: analysis.applicable.length,
+      note: analysis.error ?? resolution.fallbackReason ?? analysis.warnings[0],
+      checked: Boolean(login),
+      ...(login ? { login } : {}),
+    };
+  }
+
+  /** 统一入口：处理“总开关关闭”的情况 */
+  private resolve(batchCookie: string | undefined, host: string | undefined): CookieResolution {
+    if (!this.store.state.settings.enableCookie) {
+      const resolution = resolveCookieInput('', '', host);
+      return {
+        source: 'none',
+        analysis: { ...resolution.analysis, warnings: ['已在设置中关闭 Cookie 发送'] },
+      };
+    }
+    return resolveCookieInput(batchCookie, this.store.state.settings.cookie, host);
+  }
 
   // ── 创建批次 ─────────────────────────────────────────────
 
@@ -78,7 +129,11 @@ export class DownloadService {
       this.store.addBatch(batch);
       if (cookie) this.batchCookies.set(batch.id, cookie);
       for (const item of directItems) {
-        this.createTask(batch, this.registry.match(item.url), item);
+        const provider = this.registry.match(item.url);
+        const resolution = this.resolve(cookie, cookieHost(item.url));
+        this.createTask(batch, provider, item, undefined, {
+          cookieInfo: this.cookieInfoFromResolution(resolution),
+        });
       }
       this.hub.broadcast('batch', batch);
       return batch;
@@ -154,29 +209,53 @@ export class DownloadService {
       this.hub.broadcast('batch', batch);
       return;
     }
+    const engine = status.engine;
 
     const controller = new AbortController();
     this.batchAborts.set(batch.id, controller);
     const cookie = this.batchCookies.get(batch.id);
-    const ctx: ProviderContext = {
-      engine: status.engine,
-      settings,
-      ...(cookie ? { cookie } : {}),
-      batchId: batch.id,
-      signal: controller.signal,
-    };
+    // 同一批次用的是同一份 Cookie，登录态只校验一次
+    const loginCache = new Map<string, Promise<TaskLoginInfo | undefined>>();
 
     try {
       await mapLimit(batch.inputs, 3, async (input) => {
         if (batch.canceled || controller.signal.aborted) return;
+        const token = randomUUID();
+        let cookieFile: string | undefined;
         try {
           const provider = this.registry.match(input);
+          const host = cookieHost(input);
+          const resolution = this.resolve(cookie, host);
+          if (resolution.analysis.applicable.length > 0 && !resolution.analysis.error) {
+            cookieFile = tempCookieFile(token, resolution.analysis, host) ?? undefined;
+          }
+          const ctx: ProviderContext = {
+            engine,
+            settings,
+            ...(cookie ? { cookie } : {}),
+            cookieAnalysis: resolution.analysis,
+            cookieSource: resolution.source,
+            ...(host ? { cookieHost: host } : {}),
+            ...(cookieFile ? { cookieFile } : {}),
+            batchId: batch.id,
+            signal: controller.signal,
+          };
+          const cookieInfo = this.cookieInfoFromResolution(resolution);
+          // 登录校验与解析并行，避免预览明显变慢
+          const loginPromise = this.verifyLogin(provider, input, ctx, batch.id, loginCache);
           const normalized = await provider.normalize(input, ctx);
           const result = await provider.expand(normalized, ctx);
+          const login = await loginPromise;
+          if (login) cookieInfo.login = login;
           const limited = result.items.slice(0, batch.options.maxItems);
           const items = batch.options.expandPlaylist ? limited : limited.slice(0, 1);
           for (const item of items) {
-            this.createTask(batch, provider, item, result.playlistTitle);
+            this.createTask(batch, provider, item, result.playlistTitle, {
+              analysis: resolution.analysis,
+              host,
+              cookieFile,
+              cookieInfo,
+            });
           }
           this.store.updateBatch(batch.id, batch);
           this.hub.broadcast('batch', batch);
@@ -186,6 +265,8 @@ export class DownloadService {
           batch.errors.push({ input, message });
           this.store.updateBatch(batch.id, batch);
           this.hub.broadcast('batch', batch);
+        } finally {
+          removeCookieFile(cookieFile);
         }
       });
     } finally {
@@ -204,7 +285,18 @@ export class DownloadService {
     provider: Provider,
     item: MediaItem,
     playlistTitle?: string,
+    extra: {
+      analysis?: CookieAnalysis;
+      host?: string;
+      cookieFile?: string;
+      cookieInfo?: TaskCookieInfo;
+    } = {},
   ): DownloadTask {
+    const cookie = extra.cookieInfo
+      ? { ...extra.cookieInfo }
+      : extra.analysis
+        ? this.cookieInfoFromResolution({ source: 'none', analysis: extra.analysis })
+        : undefined;
     const task: DownloadTask = {
       id: newId('task'),
       batchId: batch.id,
@@ -222,6 +314,7 @@ export class DownloadService {
       status: 'queued',
       progress: emptyProgress(),
       options: batch.options,
+      cookie,
       createdAt: Date.now(),
       attempt: 0,
     };
@@ -254,10 +347,28 @@ export class DownloadService {
     const provider = this.registry.get(task.providerId) ?? this.registry.match(task.url);
     const engine: Engine = engineStatus.engine;
     const cookie = this.batchCookies.get(task.batchId);
+    const host = cookieHost(task.url);
+
+    // 按任务重新解析一次：设置里的 Cookie 可能在批次创建后被改过，
+    // 而且每个任务需要自己的 cookies.txt（yt-dlp 退出时会写回该文件）。
+    const resolution = this.resolve(cookie, host);
+    const usage: TaskCookieInfo = {
+      ...this.cookieInfoFromResolution(resolution),
+      checked: task.cookie?.checked ?? false,
+      ...(task.cookie?.login ? { login: task.cookie.login } : {}),
+    };
+    let cookieFile = task.cookieFile;
+    if (usage.attached) {
+      cookieFile = taskCookieFile(task.id, resolution.analysis, host) ?? cookieFile;
+    }
     const ctx: ProviderContext = {
       engine,
       settings,
       ...(cookie ? { cookie } : {}),
+      cookieAnalysis: resolution.analysis,
+      cookieSource: resolution.source,
+      ...(host ? { cookieHost: host } : {}),
+      ...(cookieFile ? { cookieFile } : {}),
       batchId: task.batchId,
       signal,
     };
@@ -292,9 +403,32 @@ export class DownloadService {
     let args: string[];
     try {
       args = provider.downloadArgs(item, task.options, ctx);
+      // 以适配器实际生成的参数为准，避免“任务上写着带了 Cookie，命令行里却没有”
+      const report = provider.cookieReport(item, ctx);
+      task.cookie = {
+        ...usage,
+        source: report.source,
+        attached: report.attached,
+        sessdata: report.sessdata,
+        names: report.names,
+        count: report.names.length,
+        domain: report.domain,
+        note: report.note ?? usage.note,
+      };
+      task.cookieFile = cookieFile;
     } catch (error) {
+      task.cookie = { ...usage, attached: false, note: '生成下载命令失败' };
       this.finishWithError(task, error instanceof Error ? error.message : String(error));
       return;
+    }
+
+    // 站点登录态在任务真正开始时确认一次，任务徽章显示的就是命令行里那份 Cookie 的实际状态
+    if (task.cookie?.attached && provider.verifyAuth && !task.cookie.login) {
+      const login = await this.verifyLogin(provider, item.url, ctx, task.batchId);
+      if (login) {
+        task.cookie = { ...task.cookie, login, checked: true };
+        this.touch(task, true);
+      }
     }
 
     const result = await runStreaming(engine, args, {
@@ -349,6 +483,7 @@ export class DownloadService {
       task.progress = { ...task.progress, speed: 0, eta: null };
       task.error = '已取消';
       this.touch(task, true);
+      removeCookieFile(cookieFile);
       return;
     }
 
@@ -372,6 +507,7 @@ export class DownloadService {
         }
       }
       this.touch(task, true);
+      removeCookieFile(cookieFile);
       return;
     }
 
@@ -382,6 +518,7 @@ export class DownloadService {
     task.errorDetail = truncate(result.stderrTail, 6000);
     task.progress = { ...task.progress, speed: 0, eta: null };
     this.touch(task, true);
+    removeCookieFile(cookieFile);
   }
 
   private finishWithError(task: DownloadTask, message: string): void {
@@ -389,6 +526,7 @@ export class DownloadService {
     task.error = message;
     task.finishedAt = Date.now();
     this.touch(task, true);
+    removeCookieFile(task.cookieFile);
   }
 
   /** 最多每 300ms 推一次进度，避免 SSE 压力过大 */
@@ -440,39 +578,151 @@ export class DownloadService {
     const max = Math.max(1, Math.min(500, limit ?? settings.maxPlaylistItems));
     const status = getEngine(settings);
     if (!status.ok || !status.engine) throw new Error(status.error ?? 'yt-dlp 不可用');
+    const engine = status.engine;
     const cookie = cleanCookie(cookieInput);
-    const cookieFile = cookie ? writeTempCookieFile(cookie) : undefined;
-    const ctx: ProviderContext = {
-      engine: status.engine,
-      settings,
-      ...(cookie ? { cookie } : {}),
-      ...(cookieFile ? { cookieFile } : {}),
-    };
     const inputs = this.cleanUrls(urls).slice(0, 30);
 
-    try {
-      return await mapLimit(inputs, 3, async (input) => {
-        const provider = this.registry.match(input);
-        const base: PreviewGroup = {
-          input,
-          providerId: provider.id,
-          providerLabel: provider.label,
-          items: [],
-        };
-        try {
-          const normalized = await provider.normalize(input, ctx);
-          const result = await provider.expand(normalized, ctx);
-          base.playlistTitle = result.playlistTitle;
-          base.truncated = result.items.length > max;
-          base.items = result.items.slice(0, max);
-        } catch (error) {
-          base.error = error instanceof Error ? error.message : String(error);
+    return mapLimit(inputs, 3, async (input) => {
+      const provider = this.registry.match(input);
+      const host = cookieHost(input);
+      const resolution = this.resolve(cookie, host);
+      const token = randomUUID();
+      let cookieFile: string | undefined;
+      if (resolution.analysis.applicable.length > 0 && !resolution.analysis.error) {
+        cookieFile = tempCookieFile(token, resolution.analysis, host) ?? undefined;
+      }
+      const ctx: ProviderContext = {
+        engine,
+        settings,
+        ...(cookie ? { cookie } : {}),
+        cookieAnalysis: resolution.analysis,
+        cookieSource: resolution.source,
+        ...(host ? { cookieHost: host } : {}),
+        ...(cookieFile ? { cookieFile } : {}),
+        signal: AbortSignal.timeout(180000),
+      };
+      const cookieInfo = this.cookieInfoFromResolution(resolution);
+      const base: PreviewGroup = {
+        input,
+        providerId: provider.id,
+        providerLabel: provider.label,
+        items: [],
+        cookie: cookieInfo,
+      };
+      try {
+        const normalized = await provider.normalize(input, ctx);
+        const result = await provider.expand(normalized, ctx);
+        const login = provider.verifyAuth ? (await provider.verifyAuth(normalized, ctx))?.login : undefined;
+        if (login) {
+          base.login = login;
+          if (base.cookie) base.cookie.login = login;
         }
-        return base;
-      });
+        base.playlistTitle = result.playlistTitle;
+        base.truncated = result.items.length > max;
+        base.items = result.items.slice(0, max);
+      } catch (error) {
+        base.error = error instanceof Error ? error.message : String(error);
+      } finally {
+        removeCookieFile(cookieFile);
+      }
+      return base;
+    });
+  }
+
+  /** 只对支持校验的站点发起一次登录检查，同一批次内复用结果 */
+  private verifyLogin(
+    provider: Provider,
+    url: string,
+    ctx: ProviderContext,
+    batchId: string,
+    cache?: Map<string, Promise<TaskLoginInfo | undefined>>,
+  ): Promise<TaskLoginInfo | undefined> {
+    if (!provider.verifyAuth) return Promise.resolve(undefined);
+    let bucket = cache;
+    if (!bucket) {
+      bucket = this.loginChecks.get(batchId);
+      if (!bucket) {
+        bucket = new Map();
+        this.loginChecks.set(batchId, bucket);
+      }
+    }
+    const key = `${provider.id}:${ctx.cookieSource ?? 'none'}`;
+    const existing = bucket.get(key);
+    if (existing) return existing;
+    const pending = provider
+      .verifyAuth(url, { ...ctx, signal: undefined })
+      .then((result) => result?.login)
+      .catch(() => undefined);
+    bucket.set(key, pending);
+    return pending;
+  }
+
+  /** 校验一段 Cookie 实际会怎么被使用（不发起网络请求，主界面输入时实时提示） */
+  inspectCookie(raw: string | undefined, urls: string[] = []): TaskCookieInfo {
+    const probe = urls.map((url) => cookieHost(url)).find(Boolean);
+    const host = probe ?? 'www.bilibili.com';
+    const resolution = this.resolve(cleanCookie(raw), host);
+    return {
+      ...this.cookieInfoFromResolution(resolution),
+      warnings: resolution.analysis.warnings,
+    };
+  }
+
+  /** 向 B 站实际校验一次登录态（只读请求，不下载） */
+  async verifyCookie(raw: string | undefined): Promise<TaskCookieInfo> {
+    const settings = this.store.state.settings;
+    const resolution = this.resolve(cleanCookie(raw), 'www.bilibili.com');
+    const info: TaskCookieInfo = {
+      ...this.cookieInfoFromResolution(resolution),
+      warnings: resolution.analysis.warnings,
+    };
+    if (!info.attached) {
+      return {
+        ...info,
+        checked: true,
+        login: {
+          authenticated: false,
+          sessdata: false,
+          error: info.note ?? '没有可用的 Cookie 条目',
+        },
+      };
+    }
+
+    const engineStatus = getEngine(settings);
+    if (!engineStatus.ok || !engineStatus.engine) {
+      return info;
+    }
+    const provider = this.registry.match('https://www.bilibili.com/');
+    if (!provider.verifyAuth) return info;
+    const token = randomUUID();
+    const cookieFile = tempCookieFile(token, resolution.analysis, 'www.bilibili.com') ?? undefined;
+    try {
+      const ctx: ProviderContext = {
+        engine: engineStatus.engine,
+        settings,
+        ...(raw ? { cookie: cleanCookie(raw) } : {}),
+        cookieAnalysis: resolution.analysis,
+        cookieSource: resolution.source,
+        cookieHost: 'www.bilibili.com',
+        ...(cookieFile ? { cookieFile } : {}),
+        signal: AbortSignal.timeout(15000),
+      };
+      const result = await provider.verifyAuth('https://www.bilibili.com/', ctx);
+      if (result?.login) {
+        info.login = result.login;
+        info.checked = true;
+      }
+    } catch (error) {
+      info.login = {
+        authenticated: false,
+        sessdata: Boolean(info.sessdata),
+        error: error instanceof Error ? error.message : String(error),
+      };
+      info.checked = true;
     } finally {
       removeCookieFile(cookieFile);
     }
+    return info;
   }
 
   cancelTask(taskId: string): boolean {
@@ -562,7 +812,7 @@ export class DownloadService {
     for (const taskId of [...batch.taskIds]) this.queue.cancel(taskId);
     this.batchAborts.get(batchId)?.abort();
     this.batchCookies.delete(batchId);
-    removeBatchCookieFile(batchId);
+    removeBatchCookieFiles(batchId);
     this.store.removeBatch(batchId);
     this.hub.broadcast('batch-removed', { id: batchId });
     return true;
@@ -573,12 +823,11 @@ export class DownloadService {
     for (const batchId of [...this.batchCookies.keys()]) {
       if (!this.store.getBatch(batchId)) {
         this.batchCookies.delete(batchId);
-        removeBatchCookieFile(batchId);
+        removeBatchCookieFiles(batchId);
       }
     }
     return removed;
   }
-
   revealTask(taskId: string): string | undefined {
     const task = this.store.getTask(taskId);
     if (!task) return undefined;
@@ -598,6 +847,26 @@ export class DownloadService {
 
 function emptyProgress(): TaskProgress {
   return { percent: 0, downloadedBytes: 0, totalBytes: 0, speed: 0, eta: null, stream: 1 };
+}
+
+/**
+ * 删除批次目录下该批次的 Cookie 文件（也兼顾旧版本按批次命名的文件）。
+ * 只删本批次自己的文件，避免误删正在运行的任务文件。
+ */
+function removeBatchCookieFiles(batchId: string): void {
+  const dir = path.join(config.dataDir, 'batch-cookies');
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const safe = batchId.replace(/[^A-Za-z0-9_-]/g, '');
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    // 旧版：<batch>.txt；新版按任务命名（task-<taskId>.txt），由任务结束时自行删除
+    if (entry.name === `${safe}.txt`) removeCookieFile(path.join(dir, entry.name));
+  }
 }
 
 function cleanCookie(input: unknown): string {

@@ -24,6 +24,33 @@ export interface TaskProgress {
   stream?: number;
 }
 
+export type CookieFormatKind = 'header' | 'value' | 'netscape' | 'json' | 'empty' | 'invalid';
+export type CookieSourceKind = 'batch' | 'settings' | 'none';
+
+export interface TaskLoginInfo {
+  authenticated: boolean;
+  username?: string;
+  mid?: number;
+  sessdata: boolean;
+  error?: string;
+}
+
+/** 任务实际如何使用 Cookie */
+export interface TaskCookieInfo {
+  source: CookieSourceKind;
+  format: CookieFormatKind;
+  attached: boolean;
+  sessdata?: boolean;
+  names: string[];
+  count: number;
+  domain?: string;
+  note?: string;
+  checked?: boolean;
+  login?: TaskLoginInfo;
+  /** 解析过程中的提醒（例如缺少 SESSDATA、回退到设置中的 Cookie） */
+  warnings?: string[];
+}
+
 export interface Task {
   id: string;
   batchId: string;
@@ -45,6 +72,7 @@ export interface Task {
   errorDetail?: string;
   logTail?: string;
   options: DownloadOptions;
+  cookie?: TaskCookieInfo;
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
@@ -76,6 +104,7 @@ export interface PublicSettings {
   ytdlpPath: string;
   pythonPath: string;
   organizeByProvider: boolean;
+  enableCookie: boolean;
   hasCookie: boolean;
   cookiePreview: string;
 }
@@ -133,4 +162,6 @@ export interface PreviewGroup {
   items: MediaItem[];
   truncated?: boolean;
   error?: string;
+  cookie?: TaskCookieInfo;
+  login?: TaskLoginInfo;
 }

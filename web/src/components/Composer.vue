@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import AppIcon from './AppIcon.vue';
+import CookieBadge from './CookieBadge.vue';
 import PreviewModal from './PreviewModal.vue';
 import { api } from '../api';
 import { state, toast } from '../store';
-import type { DownloadOptions, PreviewGroup } from '../types';
+import type { DownloadOptions, PreviewGroup, TaskCookieInfo } from '../types';
 
 const STORAGE_KEY = 'ytdlp-gui.options.v1';
 const DEFAULTS: DownloadOptions = {
@@ -72,6 +73,56 @@ watch([quality, codec, audioFormat, expandPlaylist, subtitles, danmaku, thumbnai
   } catch {
     /* 隐私模式下忽略 */
   }
+});
+
+// ── Cookie 实时校验 ────────────────────────────────────
+const cookieCheck = ref<TaskCookieInfo | null>(null);
+const cookieChecking = ref(false);
+let cookieTimer: number | undefined;
+let cookieSeq = 0;
+
+watch(
+  [batchCookie, lines, () => state.settings?.hasCookie, () => state.settings?.enableCookie],
+  () => {
+    window.clearTimeout(cookieTimer);
+    const hasInput = batchCookie.value.trim().length > 0;
+    if (!hasInput && !state.settings?.hasCookie) {
+      cookieCheck.value = null;
+      return;
+    }
+    // 输入 Cookie 时等停止输入再解析，避免每敲一个字符就读一次文件
+    cookieTimer = window.setTimeout(() => void checkCookie(), hasInput ? 450 : 0);
+  },
+  { immediate: true },
+);
+
+async function checkCookie(): Promise<void> {
+  const seq = ++cookieSeq;
+  cookieChecking.value = true;
+  try {
+    const { cookie } = await api.inspectCookie(batchCookie.value.trim(), lines.value);
+    if (seq === cookieSeq) cookieCheck.value = cookie;
+  } catch {
+    if (seq === cookieSeq) cookieCheck.value = null;
+  } finally {
+    if (seq === cookieSeq) cookieChecking.value = false;
+  }
+}
+
+/** 按钮旁的一句结论，比徽章更容易看到 */
+const cookieVerdict = computed(() => {
+  const info = cookieCheck.value;
+  if (!info) return '';
+  if (info.format === 'invalid') return info.note ?? 'Cookie 无法识别，下载时不会使用它';
+  if (!info.attached) {
+    if (info.source === 'none' && !batchCookie.value.trim()) {
+      return state.settings?.enableCookie === false ? '已关闭 Cookie 发送' : '';
+    }
+    return info.note ?? 'Cookie 未生效';
+  }
+  const source = info.source === 'settings' ? '将使用设置中保存的 Cookie' : '将使用这里填写的 Cookie';
+  const sessdata = info.sessdata ? '' : '（不含 SESSDATA，B 站仍视为未登录）';
+  return `${source}，附带 ${info.count} 项${sessdata}`;
 });
 
 async function submit(): Promise<void> {
@@ -186,6 +237,10 @@ function fillExample(): void {
         不同站点请分开提交；B 站留空则使用设置中的登录信息。也可以直接填浏览器导出的 cookies.txt 路径。
         只保存在当前页面内存，刷新后清空，可点 × 手动清除。
       </p>
+      <div v-if="cookieCheck || cookieChecking" class="composer-cookie-check">
+        <CookieBadge :info="cookieCheck ?? undefined" compact />
+        <span :class="{ warn: !cookieCheck?.attached }">{{ cookieChecking ? '正在检查 Cookie…' : cookieVerdict }}</span>
+      </div>
     </div>
 
     <div class="composer-options">

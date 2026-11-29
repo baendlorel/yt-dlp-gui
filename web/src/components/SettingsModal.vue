@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import AppIcon from './AppIcon.vue';
+import CookieBadge from './CookieBadge.vue';
 import { api } from '../api';
 import { refreshSystem, state, toast } from '../store';
+import type { TaskCookieInfo } from '../types';
 
 const emit = defineEmits<{ (event: 'close'): void }>();
 
@@ -13,6 +15,7 @@ const form = reactive({
   fragmentConcurrency: current?.fragmentConcurrency ?? 4,
   maxPlaylistItems: current?.maxPlaylistItems ?? 300,
   organizeByProvider: current?.organizeByProvider ?? true,
+  enableCookie: current?.enableCookie ?? true,
   cookie: '',
   ffmpegPath: current?.ffmpegPath ?? '',
   ytdlpPath: current?.ytdlpPath ?? '',
@@ -22,6 +25,56 @@ const form = reactive({
 const clearCookie = ref(false);
 const saving = ref(false);
 const checking = ref(false);
+
+// ── Cookie 校验 ────────────────────────────────────────
+const cookieCheck = ref<TaskCookieInfo | null>(null);
+const cookieCheckError = ref('');
+const validating = ref(false);
+let checkTimer: number | undefined;
+let checkSeq = 0;
+
+async function inspect(): Promise<void> {
+  const seq = ++checkSeq;
+  cookieCheckError.value = '';
+  try {
+    const { cookie } = await api.inspectCookie(form.cookie.trim());
+    if (seq === checkSeq) cookieCheck.value = cookie;
+  } catch (error) {
+    if (seq === checkSeq) cookieCheckError.value = error instanceof Error ? error.message : '检查失败';
+  }
+}
+
+/** 真正向 B 站确认登录态；不登录的 Cookie 也能解析，但校验会明确说“未登录” */
+async function verifyLogin(): Promise<void> {
+  const seq = ++checkSeq;
+  cookieCheckError.value = '';
+  validating.value = true;
+  try {
+    const { cookie } = await api.verifyCookie(form.cookie.trim());
+    if (seq !== checkSeq) return;
+    cookieCheck.value = cookie;
+    if (cookie.login?.authenticated) {
+      toast(`Cookie 有效：已登录${cookie.login.username ? ` ${cookie.login.username}` : ''}`, 'success');
+    } else {
+      toast(cookie.login?.error ?? 'Cookie 未处于登录态', 'error');
+    }
+  } catch (error) {
+    if (seq === checkSeq) cookieCheckError.value = error instanceof Error ? error.message : '校验失败';
+  } finally {
+    if (seq === checkSeq) validating.value = false;
+  }
+}
+
+watch(
+  () => form.cookie,
+  () => {
+    window.clearTimeout(checkTimer);
+    checkTimer = window.setTimeout(() => void inspect(), 400);
+  },
+);
+
+onMounted(() => void inspect());
+onBeforeUnmount(() => window.clearTimeout(checkTimer));
 
 async function save(): Promise<void> {
   if (!form.downloadDir.trim()) {
@@ -41,6 +94,7 @@ async function save(): Promise<void> {
       pythonPath: form.pythonPath,
     };
     if (clearCookie.value) patch.clearCookie = true;
+    if (form.enableCookie !== current?.enableCookie) patch.enableCookie = form.enableCookie;
     if (form.cookie.trim()) patch.cookie = form.cookie.trim();
 
     const result = await api.saveSettings(patch);
@@ -159,10 +213,52 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
               {{ clearCookie ? '撤销清除' : '清除登录信息' }}
             </button>
           </div>
+          <label class="check cookie-enable">
+            <input v-model="form.enableCookie" type="checkbox" />
+            允许向站点发送 Cookie
+          </label>
+          <p v-if="!form.enableCookie" class="hint" style="color: var(--warn)">
+            已关闭：主界面和这里保存的 Cookie 都不会发送，大会员 / 高清 / 字幕等需要登录的内容会失败。
+          </p>
           <p class="hint">
             只填 SESSDATA 的值也可以，完整 Cookie 更稳定；也支持直接填 cookies.txt 路径。Cookie 以明文保存在本机
             <code>data/cookies.txt</code> 和 <code>data/state.json</code>，不会上传。
           </p>
+
+          <div class="cookie-check">
+            <div class="cookie-check-head">
+              <span class="cookie-check-label">当前 Cookie 检查</span>
+              <CookieBadge :info="cookieCheck ?? undefined" compact />
+              <button class="btn btn-sm btn-ghost" type="button" :disabled="validating" @click="verifyLogin">
+                <AppIcon name="refresh" :size="12" :class="{ spin: validating }" />
+                {{ validating ? '校验中…' : '校验登录态' }}
+              </button>
+            </div>
+            <div v-if="cookieCheck" class="cookie-check-body">
+              <div v-if="cookieCheck.format === 'invalid' || !cookieCheck.attached" class="muted">
+                {{ cookieCheck.note || '这段 Cookie 不会被使用（未识别出条目）' }}
+              </div>
+              <div v-else class="muted">
+                {{ cookieCheck.format === 'netscape' ? 'cookies.txt' : cookieCheck.format === 'json' ? 'JSON 导出' : 'Cookie 字符串' }}
+                · 附带 {{ cookieCheck.count }} 项
+                <template v-if="cookieCheck.sessdata"> · 含 SESSDATA</template>
+                <template v-else> · <span style="color: var(--warn)">没有 SESSDATA</span></template>
+                <template v-if="cookieCheck.login">
+                  ·
+                  <span :style="{ color: cookieCheck.login.authenticated ? 'var(--success)' : 'var(--danger)' }">
+                    {{ cookieCheck.login.authenticated ? `已登录 ${cookieCheck.login.username ?? ''}` : cookieCheck.login.error }}
+                  </span>
+                </template>
+              </div>
+              <div v-if="cookieCheck.note && cookieCheck.attached" class="muted">{{ cookieCheck.note }}</div>
+              <div v-if="cookieCheck.warnings?.length" class="muted">
+                {{ cookieCheck.warnings.join('；') }}
+              </div>
+            </div>
+            <div v-else-if="cookieCheckError" class="muted" style="color: var(--danger)">{{ cookieCheckError }}</div>
+            <div v-else class="muted">粘贴后会自动检查格式；点「校验登录态」会实际请求一次 B 站。</div>
+          </div>
+
           <p v-if="clearCookie" class="hint" style="color: var(--warn)">
             保存后将删除本地已保存的登录信息。
           </p>

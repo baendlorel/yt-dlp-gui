@@ -96,11 +96,25 @@ downloads/
 链接输入框下方有 **「Cookie（可选）」**，适用于本次提交的所有站点：
 
 - 下载 B 站时可留空，回退到设置页保存的长期 Cookie；
-- 也可以直接填浏览器导出的 Netscape `cookies.txt` 路径，例如 `D:\downloads\cookie.txt`；
-- 下载其它站点时粘贴该站点的 Cookie，通过 `--add-header Cookie:` 传给 yt-dlp；
-- B 站的批次 Cookie 会写入 `data/batch-cookies/<批次>.txt`，删除批次或清空已完成时清理；
+- 支持四种输入：整段 `Cookie:` 请求头、只粘贴 `SESSDATA` 的值（仅 B 站）、Netscape `cookies.txt` 路径、浏览器 JSON 导出；
+- 输入框下方会实时显示解析结果：识别成什么格式、附带了几项、有没有 `SESSDATA`；
+- 解析失败（路径不存在、格式认不出）会明确标成 **Cookie 无效**，不会把它当成 Cookie 值静默使用；
+- 下载其它站点时，Cookie 会按目标站点的注册域写成 `cookies.txt`（例如 `.youtube.com`），
+  `api.` / `youtubei.` 等子域也能带上登录态；写临时文件前会按域过滤，A 站 Cookie 不会被发给 B 站；
+- 每个任务使用自己的 `data/batch-cookies/task-<任务>.txt`，任务结束后删除（yt-dlp 退出时会写回 Cookie 文件，
+  共享文件在并发任务下会互相覆盖）；
 - 不写入 `data/state.json`，也不写入 localStorage；
-- 不同站点的 Cookie 请分开提交，避免把 A 站 Cookie 发给 B 站。
+- 不同站点的 Cookie 请分开提交。
+
+### Cookie 使用标记
+
+预览和下载都会在界面上标出这次到底有没有用上 Cookie：
+
+- 任务行 / 批次标题：「已带 Cookie（N 项）」= 真的传给了 yt-dlp；「Cookie 登录失效」「Cookie 无 SESSDATA」
+  「Cookie 无效」「未带 Cookie」= 没生效或没登录，鼠标悬停可看来源、格式、条目名、作用域和站点校验结果；
+- 预览面板每个链接一条，B 站会实际请求一次 `nav` 接口确认登录态，而不是只看有没有填；
+- 设置页的「当前 Cookie 检查」可以粘贴后自动解析，点「校验登录态」会真的请求 B 站；
+- 设置页可以关闭「允许向站点发送 Cookie」，关闭后任何站点都不会收到 Cookie。
 
 ### 关于登录（可选，长期保存）
 
@@ -167,7 +181,7 @@ B 站 CC / AI 字幕需要登录 Cookie；勾选「字幕」后会下载 `zh-Han
 | `b23.tv` 短链 | GenericIE 跟随跳转 | `resolveShortLink`（先跟随 302 拿最终地址） |
 | 追踪参数清理 | — | `normalize` 只保留 `p/bvid/fid/sid…` |
 | 清晰度档位 | `extract_formats` / `support_formats` 的 qn | `formatArgs` 按 `height` + `vcodec` 过滤，交给 yt-dlp 选流 |
-| 登录态 | `is_logged_in`（SESSDATA） | 主界面 Cookie（批次）/ `settings.cookie` → `--cookies` / `--add-header` |
+| 登录态 | `is_logged_in`（SESSDATA） | 主界面 Cookie（批次）/ `settings.cookie` → 按任务写 `--cookies`；B 站固定 `.bilibili.com`，其它站点按注册域 |
 | 分 P / 合集 | `BiliBiliIE` 的 playlist 结构 | `expand` + `x/web-interface/view` 补全分 P 标题（每个稿件一次请求） |
 | 字幕 | `_get_subtitles` 的 `zh-CN/ai-zh` | `--write-subs --sub-langs zh-CN,zh-Hans,zh,ai-zh,en` |
 | 弹幕 | `_get_subtitles` 的 `danmaku` XML | `--write-subs --sub-langs danmaku`（无需登录） |

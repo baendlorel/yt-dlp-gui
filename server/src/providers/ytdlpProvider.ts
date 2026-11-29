@@ -1,10 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { cookieHeader } from '../lib/cookies.js';
+import {
+  cookieHeaderFromAnalysis,
+  cookieHost,
+  defaultCookieDomain,
+  isBilibiliHost,
+} from '../lib/cookies.js';
 import type { DownloadOptions, ExpandResult, MediaItem, Settings } from '../types.js';
 import type { Engine } from '../lib/engine.js';
 import { runCapture } from '../lib/ytdlp.js';
-import type { Provider, ProviderContext } from './types.js';
+import type { CookieReport, CookieUsage, Provider, ProviderContext } from './types.js';
 
 const PROGRESS_TEMPLATE =
   'download:PROGRESS|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|' +
@@ -39,6 +44,16 @@ const CODEC_FILTER: Record<string, string> = {
   av1: '[vcodec^=av01]',
 };
 
+export function cookieUsageNote(ctx: ProviderContext): string | undefined {
+  const analysis = ctx.cookieAnalysis;
+  if (!analysis) return '没有可用的 Cookie';
+  if (analysis.error) return analysis.error;
+  if (analysis.format === 'empty') return '没有填写 Cookie';
+  if (analysis.pairs.length === 0) return 'Cookie 里没有可识别的条目';
+  if (analysis.applicable.length === 0) return 'Cookie 与目标站点域名不匹配，未发送';
+  return undefined;
+}
+
 /**
  * 基于 yt-dlp 的通用适配器基类。
  * 子类通常只需要覆盖 match/normalize 与少量参数即可获得完整下载能力。
@@ -59,22 +74,62 @@ export class YtDlpProvider implements Provider {
   }
 
   protected extraExpandArgs(ctx: ProviderContext): string[] {
-    return this.cookieArgs(ctx);
+    return this.cookiePlan(ctx).args;
   }
 
   protected extraDownloadArgs(item: MediaItem, _options: DownloadOptions, ctx: ProviderContext): string[] {
-    return this.cookieArgs(ctx);
+    return this.cookiePlan(item.url, ctx).args;
   }
 
   /**
-   * 通用站点的 Cookie 通过请求头传给 yt-dlp。
-   * yt-dlp 会把它限定在下载 URL 的域名下，避免发给无关站点。
+   * Cookie 优先进 cookies.txt，并按目标站点的注册域补全域名，
+   * 这样 api. / youtubei. 等子域也能带上登录态。
+   *
+   * 以请求头（--add-header Cookie:）形式传入被 yt-dlp 标为 Deprecated Feature：
+   * 它要求同一进程里没有 cookiejar，而且只能作用于输入域名。所以只有在
+   * 无法写文件时才退回请求头，并且那种情况下不再同时传 --cookies。
    */
-  protected cookieArgs(ctx: ProviderContext): string[] {
-    const raw = ctx.cookie?.trim();
-    if (!raw) return [];
-    const header = cookieHeader(raw);
-    return header ? ['--add-header', `Cookie:${header}`] : [];
+  protected cookiePlan(urlOrCtx: string | ProviderContext, ctxArg?: ProviderContext): {
+    args: string[];
+    usage: CookieUsage;
+  } {
+    const ctx = typeof urlOrCtx === 'string' ? (ctxArg as ProviderContext) : urlOrCtx;
+    const url = typeof urlOrCtx === 'string' ? urlOrCtx : undefined;
+    const analysis = ctx.cookieAnalysis;
+    const host = ctx.cookieHost;
+    if (!analysis || analysis.error || analysis.applicable.length === 0) {
+      return { args: [], usage: { attached: false, names: [], note: cookieUsageNote(ctx) } };
+    }
+
+    const names = analysis.applicable.map((pair) => pair.name);
+    const sessdata = isBilibiliHost(host) ? analysis.hasSessdata : undefined;
+
+    if (ctx.cookieFile) {
+      return {
+        args: ['--cookies', ctx.cookieFile],
+        usage: { domain: defaultCookieDomain(host), attached: true, sessdata, names },
+      };
+    }
+
+    const header = cookieHeaderFromAnalysis(analysis);
+    if (!header) {
+      return { args: [], usage: { attached: false, names, note: cookieUsageNote(ctx) } };
+    }
+    return {
+      args: ['--add-header', `Cookie:${header}`],
+      usage: {
+        // 请求头形式由 yt-dlp 限定到输入 URL 的域名，这里按实际 URL 展示
+        domain: cookieHost(url) ?? host,
+        attached: true,
+        sessdata,
+        names,
+        note: '以请求头形式发送，仅作用于该域名',
+      },
+    };
+  }
+
+  cookieReport(item: MediaItem, ctx: ProviderContext): CookieReport {
+    return { source: ctx.cookieSource ?? 'none', ...this.cookiePlan(item.url, ctx).usage };
   }
 
   protected subtitleLangs(): string {

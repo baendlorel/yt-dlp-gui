@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import AppIcon from './AppIcon.vue';
+import CookieBadge from './CookieBadge.vue';
 import TaskRow from './TaskRow.vue';
 import { api } from '../api';
 import { formatTime, pct } from '../format';
 import { batchStats, batchTasks, toast } from '../store';
-import type { Batch } from '../types';
+import type { Batch, TaskCookieInfo } from '../types';
 
 const props = defineProps<{ batch: Batch }>();
 
@@ -57,6 +58,11 @@ const canCancel = computed(
   () => !props.batch.canceled && (props.batch.resolving || stats.value.active > 0 || stats.value.queued > 0),
 );
 
+/** 批次里所有任务用的是同一份 Cookie，取第一条代表整批 */
+const batchCookie = computed<TaskCookieInfo | undefined>(
+  () => tasks.value.find((task) => task.cookie)?.cookie,
+);
+
 async function run(action: () => Promise<unknown>, message?: string): Promise<void> {
   if (busy.value) return;
   busy.value = true;
@@ -102,6 +108,7 @@ function removeBatch(): void {
             <span v-if="stats.total > 0" class="sep">·</span>
             <span v-if="stats.total > 0">{{ stats.total }} 个任务</span>
           </span>
+          <CookieBadge :info="batchCookie" compact />
         </div>
         <div class="batch-progress">
           <div class="progress" :class="{ indeterminate: batch.resolving || (stats.active > 0 && stats.percent === 0) }">
