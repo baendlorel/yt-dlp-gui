@@ -171,6 +171,8 @@ class Sent:
     en: str
     zh: str = ""
     pauses: list[int] = field(default_factory=list)
+    zl: list[str] = field(default_factory=list)
+    el: list[str] = field(default_factory=list)
 
 
 def build_sentences(en: list[Cue], zh_kind: str, zh: list[Cue]) -> list[Sent]:
@@ -411,15 +413,158 @@ def cut_zh_loose(text: str, frac: float) -> int | None:
     return int(round(target)) if 4 <= target <= L - 4 else None
 
 
+# ---------------------------------------------------------- 文本度量与折行
+_FONT_CAND = {
+    "Microsoft YaHei": [r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\msyh.ttf"],
+    "Segoe UI": [r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\segoeui.ttc"],
+}
+_fonts: dict = {}
+_chw_cache: dict = {}
+
+_ZH_NO_START = "，。、；：？！）】》」』’”%…,.;:!?)]}"
+_ZH_NO_END = "（【《「『‘“([{"
+
+
+def _pil_font(name: str, size: int):
+    key = (name, size)
+    if key in _fonts:
+        return _fonts[key]
+    f = None
+    try:
+        from PIL import ImageFont
+        for cand in _FONT_CAND.get(name, []):
+            if os.path.exists(cand):
+                f = ImageFont.truetype(cand, size)
+                break
+        if f is None:
+            f = ImageFont.truetype(name + ".ttf", size)
+    except Exception:
+        f = None
+    _fonts[key] = f
+    return f
+
+
+def _char_w(ch: str, name: str, size: int) -> float:
+    key = (ch, name, size)
+    v = _chw_cache.get(key)
+    if v is not None:
+        return v
+    f = _pil_font(name, size)
+    v = None
+    if f is not None:
+        try:
+            v = f.getlength(ch)
+        except Exception:
+            v = None
+    if v is None:                       # 没有 PIL 时按字宽估算
+        o = ord(ch)
+        if o > 0x2E80:
+            v = size * 1.0
+        elif ch == " ":
+            v = size * 0.26
+        elif ch.isdigit():
+            v = size * 0.55
+        elif ch.isupper():
+            v = size * 0.62
+        else:
+            v = size * 0.5
+    _chw_cache[key] = v
+    return v
+
+
+def text_px(t: str, name: str, size: int) -> float:
+    """一段文字实际渲染出来的宽度（像素）。"""
+    return sum(_char_w(ch, name, size) for ch in t)
+
+
+def wrap_cjk(text: str, cfg: "Config") -> list[str]:
+    """按像素宽度折中文行，带行首/行尾禁则。"""
+    text = (text or "").strip()
+    if not text:
+        return []
+    maxw = cfg.text_w - cfg.zh_size          # 留一个字给标点悬挂
+    name, size = cfg.zh_font, cfg.zh_size
+    lines: list[str] = []
+    cur, w = "", 0.0
+    for ch in text:
+        cw = _char_w(ch, name, size)
+        if cur and w + cw > maxw and ch not in _ZH_NO_START:
+            k = _break_point(cur)
+            tail = cur[k:]
+            lines.append(cur[:k])
+            cur, w = tail + ch, text_px(tail + ch, name, size)
+        else:
+            cur += ch
+            w += cw
+    if cur:
+        lines.append(cur)
+    for i in range(1, len(lines)):                  # 标点不出现在行首
+        while lines[i] and lines[i][0] in _ZH_NO_START and len(lines[i - 1]) > 1:
+            lines[i] = lines[i - 1][-1] + lines[i]
+            lines[i - 1] = lines[i - 1][:-1]
+    for i in range(len(lines) - 1):                 # 开引号不留在行尾
+        while lines[i] and lines[i][-1] in _ZH_NO_END and len(lines[i]) > 1:
+            lines[i + 1] = lines[i][-1] + lines[i + 1]
+            lines[i] = lines[i][:-1]
+    return lines
+
+
+def _break_point(cur: str) -> int:
+    """在本行末尾附近找一个读起来自然的断点：优先标点，其次虚词后。"""
+    n = len(cur)
+    for back in range(0, min(10, n - 1)):          # 标点后断最自然
+        i = n - back
+        if cur[i - 1] in "，。、；：？！":
+            return i
+    for back in range(0, min(7, n - 1)):           # 其次断在虚词/连词后
+        i = n - back
+        if i >= 8 and (cur[i - 1] in _PARTICLES or cur[i - 1] in "和与或把被让给对从向在为"):
+            return i
+    return n
+
+
+def wrap_en(text: str, cfg: "Config") -> list[str]:
+    """按像素宽度折英文行，只在空格处断；单词太长才硬切。"""
+    text = re.sub(r"\s+", " ", text or "").strip()
+    if not text:
+        return []
+    maxw = cfg.text_w
+    name, size = cfg.en_font, cfg.en_size
+    lines: list[str] = []
+    cur = ""
+    for wd in text.split(" "):
+        cand = wd if not cur else cur + " " + wd
+        if not cur or text_px(cand, name, size) <= maxw:
+            cur = cand
+        else:
+            lines.append(cur)
+            cur = wd
+    if cur:
+        lines.append(cur)
+    out: list[str] = []
+    for ln in lines:
+        while text_px(ln, name, size) > maxw and len(ln) > 1:
+            k = max(1, int(len(ln) * maxw / text_px(ln, name, size)))
+            out.append(ln[:k].rstrip())
+            ln = ln[k:].lstrip()
+        if ln:
+            out.append(ln)
+    return out
+
+
 def _split_once(a: int, b: int, en: str, zh: str,
-                max_zh: float = 62.0, max_en: int = 190) -> list[tuple[int, int, str, str]]:
+                cfg: "Config" = None) -> list[tuple[int, int, str, str]]:
     """过长的一对中英文，在标点处切成两半。
 
     两边都要能切才切：中文找不到标点就整条保留，绝不在词中间下刀。
-    实在长到没边（超过两屏）才退一步用虚词/连词位置切。
+    判断"过长"用的是真实字宽：折行后超过 cfg.max_lines 行才拆。
     """
-    n = max(math.ceil(max(zw(zh), 1e-6) / max_zh),
-            math.ceil(len(en) / max_en) if max_en else 1)
+    cfg = cfg or Config()
+    if b - a < 1500:                      # 太短就别拆，免得一闪而过
+        return [(a, b, en, zh)]
+    nz = math.ceil(len(wrap_cjk(zh, cfg)) / cfg.max_lines) if zh else 1
+    ne = math.ceil(len(wrap_en(en, cfg)) / cfg.max_lines) if en else 1
+    n = max(nz, ne)
     if n < 2:
         return [(a, b, en, zh)]
     zc = None
@@ -440,7 +585,38 @@ def _split_once(a: int, b: int, en: str, zh: str,
             (t, b, en[ec:].strip(), zh[zc:].strip() if zc else "")]
 
 
-def layout(sents: list[Sent], max_zh: float = 62.0, max_en: int = 190) -> list[Sent]:
+def _force_split(a: int, b: int, en: str, zh: str,
+                 cfg: "Config" = None) -> list[tuple[int, int, str, str]]:
+    """实在切不开（整段没有标点）时的兜底：按字数硬切一刀。"""
+    cfg = cfg or Config()
+    if b - a < 1200:
+        return [(a, b, en, zh)]
+    zc = None
+    if zh:
+        zc = cut_at(zh, 0.5, TERM_ZH, SOFT_ZH)
+        if zc is None:
+            zc = cut_zh_loose(zh, 0.5)
+        if zc is None:
+            zc = int(round(len(zh) * 0.5))
+        zc = max(2, min(zc, len(zh) - 2))
+    frac = zc / len(zh) if zh else 0.5
+    ec = None
+    if en:
+        ec = cut_at(en, frac, ",;:!?.", " ", min_side=6)
+        if ec is None:
+            ec = int(round(len(en) * frac))
+            ec = max(2, min(ec, len(en) - 2))
+            while ec > 2 and en[ec] != " ":
+                ec -= 1
+    t = a + int((b - a) * frac)
+    if t <= a or t >= b:
+        return [(a, b, en, zh)]
+    return [(a, t, en[:ec].strip() if ec else en, zh[:zc].strip() if zc else zh),
+            (t, b, en[ec:].strip() if ec else "", zh[zc:].strip() if zc else "")]
+
+
+def layout(sents: list[Sent], cfg: "Config" = None) -> list[Sent]:
+    cfg = cfg or Config()
     units: list[Sent] = []
     for s in sents:
         en = re.sub(r"\s+", " ", s.en).strip()
@@ -449,26 +625,35 @@ def layout(sents: list[Sent], max_zh: float = 62.0, max_en: int = 190) -> list[S
             continue
         queue = [(s.start, s.end, en, zh)]
         parts: list[tuple[int, int, str, str]] = []
+        limit = cfg.max_lines * 2                     # 中英各最多两行
         while queue:
             item = queue.pop(0)
-            if len(parts) + len(queue) >= 4:      # 一条字幕最多拆 4 段
+            nl = len(wrap_cjk(item[3], cfg)) + len(wrap_en(item[2], cfg))
+            if nl <= limit or len(parts) + len(queue) >= 6:
                 parts.append(item)
                 continue
-            pieces = _split_once(*item, max_zh=max_zh, max_en=max_en)
+            pieces = _split_once(*item, cfg=cfg)
+            if len(pieces) == 1:                      # 没有标点可切，硬切
+                pieces = _force_split(*item, cfg=cfg)
             if len(pieces) == 1:
-                parts.append(pieces[0])
+                parts.append(item)
             else:
                 queue[:0] = pieces
         if parts:
             a, b, e, z = parts[-1]
             if z and z[-1] not in TERM_ZH:
                 parts[-1] = (a, b, e, z + "。")
-        units.extend(Sent(a, b, e, z) for a, b, e, z in parts)
+        for a, b, e, z in parts:
+            u = Sent(a, b, e, z)
+            u.zl = wrap_cjk(z, cfg)
+            u.el = wrap_en(e, cfg)
+            if u.zl or u.el:
+                units.append(u)
     units.sort(key=lambda u: u.start)
     for i in range(1, len(units)):
         if units[i].start < units[i - 1].end:
             units[i].start = units[i - 1].end
-    return [u for u in units if u.end > u.start and (u.en or u.zh)]
+    return [u for u in units if u.end > u.start and (u.zl or u.el)]
 
 
 # ---------------------------------------------------------------- 输出
@@ -494,8 +679,8 @@ YCbCr Matrix: TV.709
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: ZH,{zh_font},{zh_size},&H00FFFFFF,&H000000FF,&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,{outline},1.0,2,110,110,{margin},1
-Style: EN,{en_font},{en_size},&H00DCDCDC,&H000000FF,&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,{outline2},0.8,2,110,110,{margin},1
+Style: ZH,{zh_font},{zh_size},&H00FFFFFF,&H000000FF,&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,{outline},1.0,2,{ml},{ml},{margin},1
+Style: EN,{en_font},{en_size},&H00DCDCDC,&H000000FF,&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,{outline2},0.8,2,{ml},{ml},{margin},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -506,16 +691,23 @@ def write_ass(units: list[Sent], path: str, cfg: "Config") -> None:
     head = ASS_TPL.format(
         zh_font=cfg.zh_font, en_font=cfg.en_font,
         zh_size=cfg.zh_size, en_size=cfg.en_size,
-        outline=cfg.outline, outline2=round(max(1.0, cfg.outline - 0.8), 1),
-        margin=cfg.margin_v,
+        outline=cfg.outline, outline2=round(max(1.0, cfg.outline * 0.62), 1),
+        margin=cfg.margin_v, ml=(1920 - cfg.text_w) // 2,
     )
     ztag = "{\\fs%d}" % cfg.zh_size
     etag = "{\\fs%d\\fn%s\\b0}" % (cfg.en_size, cfg.en_font)
     lines = [head]
     for u in units:
-        body = (ztag + ass_escape(u.zh)) if u.zh else ""
-        if u.en:
-            body += ("\\N" if body else "") + etag + ass_escape(u.en)
+        zl = u.zl or ([u.zh] if u.zh else [])
+        el = u.el or ([u.en] if u.en else [])
+        chunks = []
+        if zl:
+            chunks.append(ztag + "\\N".join(ass_escape(x) for x in zl))
+        if el:
+            chunks.append(etag + "\\N".join(ass_escape(x) for x in el))
+        body = "\\N".join(chunks)
+        if not body:
+            continue
         lines.append(f"Dialogue: 0,{ass_time(u.start)},{ass_time(u.end)},ZH,,0,0,0,,{body}")
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(lines) + "\n")
@@ -545,12 +737,16 @@ def write_srt(units: list[Sent], path: str) -> None:
 class Config:
     zh_font: str = "Microsoft YaHei"
     en_font: str = "Segoe UI"
-    zh_size: int = 56
-    en_size: int = 36
-    outline: float = 2.4
+    zh_size: int = 72
+    en_size: int = 44
+    outline: float = 3.0
     margin_v: int = 46
-    max_zh: float = 62.0
-    max_en: int = 190
+    width_ratio: float = 0.70      # 每行最多占屏宽的比例
+    max_lines: int = 2             # 每种语言最多显示几行
+
+    @property
+    def text_w(self) -> int:
+        return int(round(1920 * self.width_ratio))
 
 
 def find_pairs(root: str) -> dict[str, dict[str, str]]:
@@ -586,7 +782,12 @@ def run(root: str, zh: str = "auto", fmt: str = "ass", suffix: str = ".zh-en",
                 continue
             # 没有英文轨：退化为纯中文字幕，仍然按同一套排版输出
             zhc = parse_srt(files[kind])
-            units = [Sent(c.start, c.end, "", clean_zh(c.text) or c.text) for c in zhc]
+            units = []
+            for c in zhc:
+                t = clean_zh(c.text) or c.text
+                u = Sent(c.start, c.end, "", t)
+                u.zl = wrap_cjk(t, cfg)
+                units.append(u)
             stats["files"] += 1
             stats["cues"] += len(units)
             stats.setdefault("zh_only", []).append(base)
@@ -605,7 +806,7 @@ def run(root: str, zh: str = "auto", fmt: str = "ass", suffix: str = ".zh-en",
             stats["skipped"].append((base, "字幕为空"))
             continue
         sents = build_sentences(en, "ai" if kind == "ai-zh" else "hans", zhc)
-        units = layout(sents, cfg.max_zh, cfg.max_en)
+        units = layout(sents, cfg)
         stats["files"] += 1
         stats["cues"] += len(units)
         target = os.path.join(outdir, base + suffix)
@@ -631,17 +832,17 @@ def main(argv=None) -> None:
     ap.add_argument("--suffix", default=".zh-en")
     ap.add_argument("--outdir", default=None)
     ap.add_argument("--only", default=None, help="只处理文件名匹配该正则的集数")
-    ap.add_argument("--zh-size", type=int, default=56)
-    ap.add_argument("--en-size", type=int, default=36)
+    ap.add_argument("--zh-size", type=int, default=72)
+    ap.add_argument("--en-size", type=int, default=44)
     ap.add_argument("--zh-font", default="Microsoft YaHei")
     ap.add_argument("--en-font", default="Segoe UI")
     ap.add_argument("--margin-v", type=int, default=46)
-    ap.add_argument("--max-zh", type=float, default=62.0, help="每条字幕中文最多几行×1 行宽")
-    ap.add_argument("--max-en", type=int, default=190)
+    ap.add_argument("--width", type=float, default=0.70, help="每行最长占屏宽的比例")
+    ap.add_argument("--max-lines", type=int, default=2, help="每种语言每屏最多几行")
     a = ap.parse_args(argv)
     cfg = Config(zh_font=a.zh_font, en_font=a.en_font, zh_size=a.zh_size,
                  en_size=a.en_size, margin_v=a.margin_v,
-                 max_zh=a.max_zh, max_en=a.max_en)
+                 width_ratio=a.width, max_lines=a.max_lines)
     run(a.root, a.zh, a.fmt, a.suffix, a.outdir, cfg, a.only)
 
 
