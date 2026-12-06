@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type {
   BatchError,
+  CodecPreference,
   DownloadBatch,
   DownloadOptions,
   DownloadTask,
@@ -56,6 +57,30 @@ export interface PreviewGroup {
 }
 
 const VIDEO_EXT = new Set(['.mp4', '.mkv', '.webm', '.flv', '.mov', '.m4v', '.ts', '.m4a', '.mp3', '.opus', '.flac']);
+
+const URL_IN_TEXT = /https?:\/\/[^\s<>"'，。；、）)】]+/i;
+
+/**
+ * 一行输入可能是纯链接、B 站 BV 号，也可能是“标题 + 链接 + 提取码”的分享文案。
+ * 有 http(s) 链接就取链接；没有就原样保留（BV 号、不带协议的网址交给各 Provider）。
+ */
+function cleanInputLine(value: string): string {
+  const embedded = value.match(URL_IN_TEXT);
+  let out = (embedded?.[0] ?? value).trim();
+  out = out
+    .replace(/^[<「『“"'（(【[]+/, '')
+    .replace(/[>」』”"'）)】\]]+$/, '')
+    .replace(/[.,;:!?，。；：！？、]+$/, '')
+    .trim();
+  return out || value.trim();
+}
+
+/** 任务 / 预览上展示的站点名：B 站用自己的中文名，通用站点显示域名 */
+function providerLabelFor(provider: Provider, url: string): string {
+  if (provider.id !== 'generic') return provider.label;
+  const host = cookieHost(url);
+  return host ? host.replace(/^www\./i, '') : provider.label;
+}
 
 export class DownloadService {
   private readonly batchAborts = new Map<string, AbortController>();
@@ -157,7 +182,7 @@ export class DownloadService {
     const urls: string[] = [];
     for (const entry of raw) {
       if (typeof entry !== 'string') continue;
-      const value = entry.trim();
+      const value = cleanInputLine(entry);
       if (!value) continue;
       if (value.length > 4096) continue;
       if (seen.has(value)) continue;
@@ -301,7 +326,7 @@ export class DownloadService {
       id: newId('task'),
       batchId: batch.id,
       providerId: provider.id,
-      providerLabel: provider.label,
+      providerLabel: providerLabelFor(provider, item.url),
       url: item.url,
       mediaId: item.id,
       title: item.title ?? item.url,
@@ -379,6 +404,7 @@ export class DownloadService {
     task.error = undefined;
     task.errorDetail = undefined;
     task.filePath = undefined;
+    task.videoCodec = undefined;
     task.progress = emptyProgress();
     task.attempt += 1;
     this.touch(task, true);
@@ -394,6 +420,7 @@ export class DownloadService {
     };
 
     let filePath: string | undefined;
+    let videoCodec: string | undefined;
     let destination: string | undefined;
     let markProcessing = false;
     let streamIndex = 1;
@@ -449,6 +476,11 @@ export class DownloadService {
           if (candidate) filePath = candidate;
           return;
         }
+        if (line.startsWith('VCODEC|')) {
+          const candidate = line.slice('VCODEC|'.length).trim();
+          if (candidate && candidate.toLowerCase() !== 'none') videoCodec = candidate;
+          return;
+        }
         if (!line.trim()) return;
 
         log.push(line);
@@ -494,6 +526,7 @@ export class DownloadService {
         this.findFile(task);
       task.status = 'completed';
       task.finishedAt = Date.now();
+      task.videoCodec = videoCodec ?? task.videoCodec;
       task.progress = { ...task.progress, percent: 100, speed: 0, eta: null };
       if (resolved) {
         task.filePath = resolved;
@@ -605,7 +638,7 @@ export class DownloadService {
       const base: PreviewGroup = {
         input,
         providerId: provider.id,
-        providerLabel: provider.label,
+        providerLabel: providerLabelFor(provider, input),
         items: [],
         cookie: cookieInfo,
       };
@@ -742,14 +775,22 @@ export class DownloadService {
     return false;
   }
 
-  retryTask(taskId: string): DownloadTask | undefined {
+  /**
+   * 重试任务。可选地换一个编码重下（典型场景：已下载的文件是 AV1/HEVC，
+   * 播放器卡顿，用 H.264 覆盖重下）。
+   */
+  retryTask(taskId: string, options?: { codec?: CodecPreference }): DownloadTask | undefined {
     const task = this.store.getTask(taskId);
     if (!task) return undefined;
     if (task.status === 'queued' || task.status === 'downloading' || task.status === 'processing') return task;
+    if (options?.codec) {
+      task.options = { ...task.options, codec: options.codec };
+    }
     task.status = 'queued';
     task.error = undefined;
     task.errorDetail = undefined;
     task.filePath = undefined;
+    task.videoCodec = undefined;
     task.startedAt = undefined;
     task.finishedAt = undefined;
     task.progress = emptyProgress();
@@ -780,6 +821,31 @@ export class DownloadService {
         this.retryTask(taskId);
         count += 1;
       }
+    }
+    if (count > 0) {
+      batch.canceled = false;
+      this.store.updateBatch(batchId, batch);
+      this.hub.broadcast('batch', batch);
+    }
+    return count;
+  }
+
+  /**
+   * 把批次里不是 H.264 的任务全部用指定编码重下（覆盖原文件）。
+   * 用于修复“AV1/HEVC 播放器卡顿”的旧下载。
+   */
+  retryBatchCodec(batchId: string, codec: CodecPreference): number {
+    const batch = this.store.getBatch(batchId);
+    if (!batch) return 0;
+    let count = 0;
+    for (const taskId of batch.taskIds) {
+      const task = this.store.getTask(taskId);
+      if (!task) continue;
+      if (task.status === 'queued' || task.status === 'downloading' || task.status === 'processing') continue;
+      // 已经是 H.264 的任务不用重复下载；旧任务没有编码信息，一并重下
+      if (task.videoCodec && /^(avc1|h264)/i.test(task.videoCodec)) continue;
+      this.retryTask(taskId, { codec });
+      count += 1;
     }
     if (count > 0) {
       batch.canceled = false;

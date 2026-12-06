@@ -36,6 +36,8 @@ export const api = {
 
   system: () => request<import('./types').SystemInfo>('/api/system'),
 
+  sites: () => request<import('./types').SiteCatalog>('/api/sites'),
+
   saveSettings: (patch: Record<string, unknown>) =>
     request<{ settings: import('./types').PublicSettings; system: import('./types').SystemInfo }>(
       '/api/settings',
@@ -59,6 +61,9 @@ export const api = {
   retryFailed: (id: string) =>
     request<{ count: number }>(`/api/batches/${encodeURIComponent(id)}/retry-failed`, json({})),
 
+  retryBatchCodec: (id: string, codec: import('./types').CodecPreference = 'h264') =>
+    request<{ count: number }>(`/api/batches/${encodeURIComponent(id)}/retry-codec`, json({ codec })),
+
   deleteBatch: (id: string) =>
     request<{ ok: boolean }>(`/api/batches/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
@@ -77,8 +82,11 @@ export const api = {
   cancelTask: (id: string) =>
     request<{ ok: boolean }>(`/api/tasks/${encodeURIComponent(id)}/cancel`, json({})),
 
-  retryTask: (id: string) =>
-    request<{ task: import('./types').Task }>(`/api/tasks/${encodeURIComponent(id)}/retry`, json({})),
+  retryTask: (id: string, codec?: import('./types').CodecPreference) =>
+    request<{ task: import('./types').Task }>(
+      `/api/tasks/${encodeURIComponent(id)}/retry`,
+      json(codec ? { codec } : {}),
+    ),
 
   revealTask: (id: string) =>
     request<{ ok: boolean }>(`/api/tasks/${encodeURIComponent(id)}/reveal`, json({})),

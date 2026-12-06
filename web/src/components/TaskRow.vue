@@ -13,6 +13,29 @@ const busy = ref(false);
 const thumbError = ref(false);
 
 const active = computed(() => isActiveStatus(props.task.status));
+
+/** 通用站点优先展示真实域名，旧任务里写死的“通用站点”也能回退到域名 */
+const siteBadge = computed(() => {
+  if (props.task.providerId !== 'generic') return props.task.providerLabel;
+  if (props.task.providerLabel && props.task.providerLabel !== '通用站点') return props.task.providerLabel;
+  try {
+    return new URL(props.task.url).hostname.replace(/^www\./i, '');
+  } catch {
+    return props.task.providerLabel;
+  }
+});
+
+/** 下载完成后展示实际编码，并提示 AV1 / HEVC 的播放兼容性 */
+const codecLabel = computed(() => {
+  const codec = props.task.videoCodec?.toLowerCase() ?? '';
+  if (!codec) return '';
+  if (codec.startsWith('av01') || codec.includes('av1')) return 'AV1';
+  if (codec.startsWith('hvc1') || codec.startsWith('hev1') || codec.includes('hevc')) return 'HEVC';
+  if (codec.startsWith('avc1') || codec.startsWith('h264')) return 'H.264';
+  if (codec.startsWith('vp09') || codec.startsWith('vp9')) return 'VP9';
+  return '';
+});
+const codecRisk = computed(() => Boolean(codecLabel.value) && codecLabel.value !== 'H.264');
 const percent = computed(() =>
   props.task.status === 'completed' ? 100 : Math.min(100, Math.max(0, props.task.progress.percent)),
 );
@@ -89,6 +112,17 @@ function retry(): void {
   void run(() => api.retryTask(props.task.id), '已重新加入队列');
 }
 
+function redownloadH264(): void {
+  if (
+    !window.confirm(
+      '将用 H.264 重新下载并覆盖现有文件。H.264 兼容性最好，适合修复“画面几秒才动一下”的播放问题。\n\n确定继续？',
+    )
+  ) {
+    return;
+  }
+  void run(() => api.retryTask(props.task.id, 'h264'), '已加入队列，将用 H.264 重新下载');
+}
+
 function reveal(): void {
   void run(() => api.revealTask(props.task.id));
 }
@@ -116,7 +150,19 @@ function remove(): void {
     <div class="task-main">
       <div class="task-title" :title="task.title">{{ task.title }}</div>
       <div class="task-sub">
-        <span class="badge" :class="{ generic: task.providerId !== 'bilibili' }">{{ task.providerLabel }}</span>
+        <span class="badge" :class="{ generic: task.providerId !== 'bilibili' }">{{ siteBadge }}</span>
+        <span
+          v-if="codecLabel"
+          class="badge codec"
+          :class="{ warn: codecRisk }"
+          :title="
+            codecRisk
+              ? 'AV1 / HEVC 编码：部分播放器（尤其 Windows 自带播放器）会只显示关键帧，看起来几秒才动一下。遇到卡顿请把编码偏好改成 H.264 后重新下载，或换用支持该编码的播放器。'
+              : '视频编码'
+          "
+        >
+          {{ codecLabel }}
+        </span>
         <CookieBadge :info="task.cookie?.attached ? task.cookie : undefined" compact />
         <span v-for="(part, index) in subtitle" :key="index" class="truncate" :title="part">{{ part }}</span>
         <span
@@ -160,6 +206,16 @@ function remove(): void {
         @click="reveal"
       >
         <AppIcon name="folder" :size="15" />
+      </button>
+      <button
+        v-if="task.status === 'completed' && (codecRisk || !task.videoCodec)"
+        class="icon-btn"
+        type="button"
+        title="用 H.264 重新下载（覆盖现有文件，修复部分播放器卡顿）"
+        :disabled="busy"
+        @click="redownloadH264"
+      >
+        <AppIcon name="download" :size="15" />
       </button>
       <button class="icon-btn danger" type="button" title="移除记录" :disabled="busy" @click="remove">
         <AppIcon name="trash" :size="15" />

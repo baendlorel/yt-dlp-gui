@@ -68,7 +68,8 @@ export class BilibiliProvider extends YtDlpProvider {
     'https://space.bilibili.com/2/favlist?fid=...',
     'https://www.bilibili.com/bangumi/play/ss12345',
   ];
-  priority = 10;
+  /** 永远第一个匹配：B 站链接优先走专属规则，不会被通用适配器抢走 */
+  priority = 1;
 
   private static readonly ID_ONLY = /^(?:BV[0-9A-Za-z]{10}|av\d+)$/i;
   private static readonly SHORT_HOST = /^(?:b23\.tv|bili2233\.cn)$/i;
@@ -260,6 +261,14 @@ export class BilibiliProvider extends YtDlpProvider {
     return 'zh-CN,zh-Hans,zh-Hant,zh,ai-zh,ai-en,en,en-US';
   }
 
+  /** B 站字幕和弹幕都通过字幕轨下载，需要合并到一个 --sub-langs 里 */
+  protected override subtitleArgs(options: DownloadOptions): string[] {
+    const langs: string[] = [];
+    if (options.subtitles) langs.push(this.subtitleLangs());
+    if (options.danmaku) langs.push('danmaku');
+    return langs.length > 0 ? ['--write-subs', '--sub-langs', langs.join(',')] : [];
+  }
+
   protected override entryUrl(
     entry: { id?: string; url?: string; webpage_url?: string; original_url?: string },
     fallback: string,
@@ -364,6 +373,28 @@ export class BilibiliProvider extends YtDlpProvider {
         },
       };
     }
+  }
+
+  /** B 站的报错优先用站点专属提示，其余再回落到通用翻译 */
+  override friendlyError(stderr: string): string {
+    const text = stderr.toLowerCase();
+    if (!text.trim()) return '';
+    if (text.includes('412') || text.includes('blocked by server')) {
+      return 'B 站接口限流（412）：请稍后再试，或在设置中配置 SESSDATA 后重试。';
+    }
+    if (text.includes('http error 403')) {
+      return '请求被拒绝（403）：可能需要配置 B 站 SESSDATA 登录信息。';
+    }
+    if (text.includes('private video') || text.includes('premium') || text.includes('大会员')) {
+      return '该内容需要登录或大会员权限，请在设置中配置 SESSDATA。';
+    }
+    if (text.includes('login') || text.includes('cookies')) {
+      return '需要登录信息：请在设置中配置 B 站 SESSDATA。';
+    }
+    if (text.includes('requested format is not available')) {
+      return '该清晰度不可用（可能需要登录），请降低画质后重试。';
+    }
+    return super.friendlyError(stderr);
   }
 
   outputDir(settings: Settings): string {

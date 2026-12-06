@@ -4,6 +4,7 @@ import type {
   Batch,
   PreviewGroup,
   PublicSettings,
+  SupportedSite,
   SystemInfo,
   Task,
   TaskStatus,
@@ -24,6 +25,8 @@ interface UiState {
   batches: Batch[];
   settings: PublicSettings | null;
   system: SystemInfo | null;
+  /** 常用站点；B 站固定在第一个 */
+  sites: { featured: SupportedSite[] };
   queue: { running: number; queued: number; concurrency: number };
   toasts: Toast[];
   previewGroups: PreviewGroup[];
@@ -37,6 +40,7 @@ export const state = reactive<UiState>({
   batches: [],
   settings: null,
   system: null,
+  sites: { featured: [] },
   queue: { running: 0, queued: 0, concurrency: 2 },
   toasts: [],
   previewGroups: [],
@@ -61,6 +65,7 @@ export async function refreshState(): Promise<void> {
     state.tasks = Object.fromEntries(data.tasks.map((task) => [task.id, task]));
     state.batches = data.batches;
     state.settings = data.settings;
+    state.sites = data.sites ?? { featured: [] };
     state.queue = data.queue;
     state.ready = true;
   } catch (error) {

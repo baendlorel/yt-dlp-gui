@@ -29,7 +29,7 @@ const ffmpegBad = computed(() => Boolean(state.system && !state.system.ffmpeg));
       </div>
       <div class="brand-text">
         <h1>BiliFlow</h1>
-        <p>yt-dlp 批量下载工作台 · B 站优先</p>
+        <p>yt-dlp 批量下载工作台 · 全站支持 · B 站优先</p>
       </div>
     </div>
 

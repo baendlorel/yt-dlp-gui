@@ -82,6 +82,8 @@ export interface DownloadTask {
   url: string;
   /** 站点侧的媒体 ID（如 BV 号），用于定位落盘文件 */
   mediaId?: string;
+  /** 实际下载到的视频编码（avc1 / hvc1 / av01 …），用于提示播放兼容性 */
+  videoCodec?: string;
   title: string;
   uploader?: string;
   duration?: number;

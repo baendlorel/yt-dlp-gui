@@ -88,6 +88,24 @@ function retryFailed(): void {
   });
 }
 
+function retryH264(): void {
+  if (
+    !window.confirm(
+      '将把本批次中编码不是 H.264 的任务（含旧任务里没有记录编码的）全部用 H.264 重新下载，并覆盖现有文件。\n\n' +
+        'H.264 兼容性最好，可以修复“画面几秒才动一下”的播放问题；文件较多时耗时较长。确定继续？',
+    )
+  ) {
+    return;
+  }
+  void run(async () => {
+    const { count } = await api.retryBatchCodec(props.batch.id, 'h264');
+    toast(
+      count > 0 ? `已把 ${count} 个任务改为 H.264 重新下载` : '没有需要改用 H.264 的任务',
+      count > 0 ? 'success' : 'info',
+    );
+  });
+}
+
 function removeBatch(): void {
   if (!window.confirm('移除该批次及其任务记录？已下载的文件不会删除。')) return;
   void run(() => api.deleteBatch(props.batch.id), '批次已移除');
@@ -122,6 +140,17 @@ function removeBatch(): void {
         <button v-if="canCancel" class="btn btn-sm btn-ghost" type="button" :disabled="busy" @click="cancelBatch">
           <AppIcon name="stop" :size="13" />
           取消
+        </button>
+        <button
+          v-if="stats.completed > 0"
+          class="btn btn-sm btn-ghost"
+          type="button"
+          title="把本批次中非 H.264 的任务用 H.264 重新下载，覆盖原文件"
+          :disabled="busy"
+          @click="retryH264"
+        >
+          <AppIcon name="download" :size="13" />
+          全部转 H.264
         </button>
         <button
           v-if="stats.failed > 0 || stats.canceled > 0"

@@ -37,6 +37,18 @@ export async function registerBatchRoutes(app: FastifyInstance, ctx: AppContext)
     return { count };
   });
 
+  /** 把整批非 H.264 的任务改用指定编码重下 */
+  app.post('/api/batches/:id/retry-codec', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body ?? {}) as { codec?: unknown };
+    const codec =
+      body.codec === 'h264' || body.codec === 'hevc' || body.codec === 'av1' || body.codec === 'auto'
+        ? body.codec
+        : 'h264';
+    const count = ctx.service.retryBatchCodec(id, codec);
+    return { count };
+  });
+
   app.delete('/api/batches/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
     const removed = ctx.service.removeBatch(id);

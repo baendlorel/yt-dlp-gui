@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "面向 B 站的批量下载工作台：Fastify 后端 + Vue 3 前端，下载引擎基于本地 yt-dlp",
+  "description": "B 站优先的 yt-dlp 批量下载工作台：支持 yt-dlp 原版全部站点，Fastify 后端 + Vue 3 前端",
   "packageManager": "pnpm@10.12.1",
   "engines": {
     "node": ">=20.19"

@@ -58,6 +58,8 @@ export interface Task {
   providerLabel: string;
   url: string;
   mediaId?: string;
+  /** 实际下载到的视频编码（avc1 / hvc1 / av01 …） */
+  videoCodec?: string;
   title: string;
   uploader?: string;
   duration?: number;
@@ -117,6 +119,21 @@ export interface ProviderInfo {
   priority?: number;
 }
 
+export interface SupportedSite {
+  key: string;
+  label: string;
+  example?: string;
+  note?: string;
+  featured?: boolean;
+}
+
+export interface SiteCatalog {
+  total: number;
+  extractorCount: number;
+  sites: SupportedSite[];
+  error?: string;
+}
+
 export interface SystemInfo {
   ok: boolean;
   error: string | null;
@@ -139,6 +156,8 @@ export interface StateResponse {
   batches: Batch[];
   settings: PublicSettings;
   queue: { running: number; queued: number; concurrency: number };
+  /** 常用站点；B 站固定在第一个 */
+  sites: { featured: SupportedSite[] };
   serverTime: number;
 }
 

@@ -1,25 +1,13 @@
 import type { Settings } from '../types.js';
 import type { Provider } from './types.js';
 import { BilibiliProvider } from './bilibili.js';
-import { YtDlpProvider } from './ytdlpProvider.js';
-
-/** 兜底适配器：yt-dlp 支持而当前没有专门适配的站点（YouTube、X 等） */
-export class GenericProvider extends YtDlpProvider {
-  id = 'generic';
-  label = '通用站点';
-  description = '由 yt-dlp 支持的其它站点，自动兜底';
-  examples = ['https://www.youtube.com/watch?v=...', 'https://vimeo.com/...'];
-  priority = 1000;
-
-  match(url: string): boolean {
-    return /^https?:\/\//i.test(url.trim());
-  }
-}
+import { GenericProvider } from './generic.js';
 
 export class ProviderRegistry {
   private readonly providers: Provider[];
 
   constructor(providers: Provider[]) {
+    // priority 越小越先匹配；B 站是 1，generic 是 1000，永远排在最后兜底
     this.providers = [...providers].sort((a, b) => a.priority - b.priority);
   }
 
@@ -49,5 +37,6 @@ export class ProviderRegistry {
 }
 
 export function createRegistry(): ProviderRegistry {
+  // 顺序只是声明顺序；真正的匹配顺序由 priority 决定
   return new ProviderRegistry([new BilibiliProvider(), new GenericProvider()]);
 }

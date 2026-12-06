@@ -38,11 +38,35 @@ interface RawEntry {
   [key: string]: unknown;
 }
 
-const CODEC_FILTER: Record<string, string> = {
-  h264: '[vcodec^=avc1]',
-  hevc: '[vcodec^=hev1]',
-  av1: '[vcodec^=av01]',
+/**
+ * 编码筛选。B 站等站点的 HEVC 可能是 hvc1（Apple/MP4 常见）而不是 hev1，
+ * 只写 hev1 会匹配不到，最后静默回退到 AV1——不少播放器解 AV1 会卡顿。
+ */
+const CODEC_FILTER: Record<string, string[]> = {
+  h264: ['[vcodec^=avc1]'],
+  hevc: ['[vcodec^=hvc1]', '[vcodec^=hev1]'],
+  av1: ['[vcodec^=av01]'],
+  auto: [],
 };
+
+/** 从 yt-dlp 的 stderr 尾部挑几行可读的报错，去掉进度行与 ERROR 前缀 */
+export function lastErrorLines(stderr: string): string {
+  const lines = stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line &&
+        !line.startsWith('[download]') &&
+        !line.startsWith('PROGRESS') &&
+        !line.startsWith('WARNING:'),
+    );
+  return lines
+    .slice(-3)
+    .join(' ')
+    .replace(/^ERROR:\s*/i, '')
+    .slice(0, 500);
+}
 
 export function cookieUsageNote(ctx: ProviderContext): string | undefined {
   const analysis = ctx.cookieAnalysis;
@@ -133,7 +157,16 @@ export class YtDlpProvider implements Provider {
   }
 
   protected subtitleLangs(): string {
-    return 'zh-CN,zh-Hans,zh,en';
+    return 'zh-CN,zh-Hans,zh,en,en-US';
+  }
+
+  /**
+   * 字幕 / 弹幕参数。通用站点默认连自动字幕一起下载（YouTube 等站点
+   * 大部分字幕是自动生成的）；B 站会覆盖这个方法追加弹幕。
+   */
+  protected subtitleArgs(options: DownloadOptions): string[] {
+    if (!options.subtitles) return [];
+    return ['--write-subs', '--write-auto-subs', '--sub-langs', this.subtitleLangs()];
   }
 
   protected entryUrl(entry: RawEntry, fallback: string): string {
@@ -218,7 +251,10 @@ export class YtDlpProvider implements Provider {
 
   protected formatArgs(options: DownloadOptions): string[] {
     if (options.quality === 'audio') {
-      const args = ['-f', 'ba/b'];
+      // 选 M4A 时优先挑 m4a 音频轨（YouTube 的默认最佳音轨是 webm/opus）；
+      // 站点没有 m4a 时再回退到任意最佳音轨。
+      const preferred = options.audioFormat === 'mp3' ? 'ba/b' : 'ba[ext=m4a]/ba/b';
+      const args = ['-f', preferred];
       if (options.audioFormat === 'mp3') {
         args.push('-x', '--audio-format', 'mp3', '--audio-quality', '0');
       }
@@ -227,10 +263,15 @@ export class YtDlpProvider implements Provider {
 
     const height = options.quality === 'max' ? 0 : Number(options.quality);
     const cap = height > 0 ? `[height<=${height}]` : '';
-    const codec = CODEC_FILTER[options.codec] ?? '';
-    const preferred = `bv*${cap}${codec}`;
-    const fallback = `bv*${cap}`;
-    const args = ['-f', `${preferred}+ba/${fallback}+ba/b`, '--merge-output-format', 'mp4'];
+
+    // 首选用户选的编码；没有时优先回退到兼容性最好的 H.264，最后才回退任意编码
+    const filters = [...(CODEC_FILTER[options.codec] ?? [])];
+    if (options.codec !== 'h264') filters.push('[vcodec^=avc1]');
+    const selectors = [
+      ...new Set([...filters.map((filter) => `bv*${cap}${filter}`), `bv*${cap}`]),
+    ];
+
+    const args = ['-f', `${selectors.map((selector) => `${selector}+ba`).join('/')}/b`, '--merge-output-format', 'mp4'];
     return args;
   }
 
@@ -248,7 +289,9 @@ export class YtDlpProvider implements Provider {
       '--newline',
       '--no-warnings',
       '--no-playlist',
-      '--windows-filenames',
+      ...(process.platform === 'win32' ? ['--windows-filenames'] : []),
+      // 重试 / 换编码重下时覆盖同名文件，而不是直接跳过
+      '--force-overwrites',
       '--no-mtime',
       '--retries',
       '10',
@@ -267,18 +310,15 @@ export class YtDlpProvider implements Provider {
       PROGRESS_TEMPLATE,
       '--print',
       'after_move:FILE|%(filepath)s',
+      '--print',
+      'after_move:VCODEC|%(vcodec)s',
       ...this.formatArgs(options),
     ];
 
     if (ctx.engine.ffmpegPath) {
       args.push('--ffmpeg-location', ctx.engine.ffmpegPath);
     }
-    if (options.subtitles || options.danmaku) {
-      const langs: string[] = [];
-      if (options.subtitles) langs.push(this.subtitleLangs());
-      if (options.danmaku) langs.push('danmaku');
-      args.push('--write-subs', '--sub-langs', langs.join(','));
-    }
+    args.push(...this.subtitleArgs(options));
     if (options.thumbnail) {
       args.push('--write-thumbnail');
     }
@@ -291,45 +331,57 @@ export class YtDlpProvider implements Provider {
     return args;
   }
 
-  /** 把 yt-dlp 的英文报错翻译成可操作的中文提示 */
+  /**
+   * 把 yt-dlp 的英文报错翻译成可操作的中文提示。
+   *
+   * 这里是站点无关的通用版本：YouTube、X、Vimeo、抖音……都走这套。
+   * B 站会在子类里先用 SESSDATA / 大会员 / 412 等站点专属规则覆盖。
+   */
   friendlyError(stderr: string): string {
     const text = stderr.toLowerCase();
     if (!text.trim()) return '';
     if (text.includes('ffmpeg') && (text.includes('not found') || text.includes('not installed'))) {
-      return '未找到 ffmpeg：B 站高清视频需要合并音视频，请在设置中指定 ffmpeg 路径。';
+      return '未找到 ffmpeg：该视频的音视频是分离流，需要 ffmpeg 合并，请在设置中指定 ffmpeg 路径。';
     }
-    if (text.includes('http error 403')) {
-      return '请求被拒绝（403）：可能需要配置 B 站 SESSDATA 登录信息。';
+    if (text.includes('drm') || text.includes('protected by')) {
+      return '该内容受 DRM 保护，yt-dlp 无法下载。';
     }
-    if (text.includes('412') || text.includes('blocked by server')) {
-      return 'B 站接口限流（412）：请稍后再试，或在设置中配置 SESSDATA 后重试。';
+    if (text.includes('http error 403') || text.includes('forbidden')) {
+      return '请求被拒绝（403）：可能需要登录 Cookie，或该站点有防盗链 / 地区限制。';
     }
-    if (text.includes('private video') || text.includes('premium') || text.includes('大会员')) {
-      return '该内容需要登录或大会员权限，请在设置中配置 SESSDATA。';
-    }
-    if (text.includes('login') || text.includes('cookies')) {
-      return '需要登录信息：请在设置中配置 B 站 SESSDATA。';
-    }
-    if (text.includes('requested format is not available')) {
-      return '该清晰度不可用（可能需要登录），请降低画质后重试。';
+    if (text.includes('http error 429') || text.includes('too many requests')) {
+      return '请求过于频繁（429）：请稍后重试，或降低并发与分片数。';
     }
     if (text.includes('http error 404') || text.includes('not found')) {
-      return '视频不存在或已被删除（404）。';
+      return '内容不存在或已被删除（404），请检查链接。';
+    }
+    if (
+      text.includes('private video') ||
+      text.includes('members-only') ||
+      text.includes('members only') ||
+      text.includes('premium') ||
+      text.includes('subscription')
+    ) {
+      return '该内容需要登录或付费会员权限，请提供对应站点的 Cookie 后重试。';
+    }
+    if (text.includes('login') || text.includes('sign in') || text.includes('cookies') || text.includes('authentication')) {
+      return '需要登录信息：请在主界面的 Cookie 输入框填写该站点导出的 Cookie（不同站点请分开提交）。';
+    }
+    if (text.includes('not available in your country') || text.includes('geo') || text.includes('region')) {
+      return '该内容有地区限制，当前网络无法访问。';
+    }
+    if (text.includes('requested format is not available')) {
+      return '该清晰度不可用（可能需要登录），请降低画质或换个编码后重试。';
+    }
+    if (text.includes('unsupported url')) {
+      return 'yt-dlp 无法识别这个链接：请确认它指向具体视频 / 音频页面，而不是首页或搜索结果。';
     }
     if (text.includes('unable to download webpage') || text.includes('failed to resolve')) {
-      return '无法访问该链接，请检查链接是否有效或网络是否可达。';
+      return '无法访问该链接，请检查链接是否有效、站点是否可访问。';
     }
     if (text.includes('video unavailable') || text.includes('not available')) {
-      return '视频不可用（可能已删除、地区限制或需要登录）。';
+      return '内容不可用（可能已删除、地区限制或需要登录）。';
     }
-    const lines = stderr
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith('[download]') && !line.startsWith('PROGRESS'));
-    return lines
-      .slice(-3)
-      .join(' ')
-      .replace(/^ERROR:\s*/i, '')
-      .slice(0, 500);
+    return lastErrorLines(stderr);
   }
 }

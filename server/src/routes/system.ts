@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
 import { writeCookieFile } from '../lib/cookies.js';
 import { getEngine, invalidateEngineCache } from '../lib/engine.js';
+import { featuredSites, getSiteCatalog } from '../lib/sites.js';
 import { clampInt, type Settings } from '../types.js';
 import type { AppContext } from '../app.js';
 
@@ -75,11 +76,31 @@ export async function registerSystemRoutes(app: FastifyInstance, ctx: AppContext
     })),
   );
 
+  /**
+   * 支持站点目录：常用站点在前（B 站第一），其余来自当前 yt-dlp 的提取器列表。
+   * 这里不维护白名单——升级 yt-dlp 后新站点会自动出现。
+   */
+  app.get('/api/sites', async () => {
+    const status = getEngine(ctx.store.state.settings);
+    if (!status.ok || !status.engine) {
+      const sites = featuredSites();
+      return {
+        total: sites.length,
+        extractorCount: 0,
+        sites,
+        error: status.error ?? 'yt-dlp 未就绪，暂时只能列出常用站点',
+      };
+    }
+    return getSiteCatalog(status.engine);
+  });
+
   app.get('/api/state', async () => ({
     tasks: ctx.store.state.tasks,
     batches: ctx.store.state.batches,
     settings: ctx.store.publicSettings(),
     queue: ctx.queue.stats,
+    /** 常用站点；B 站固定在第一个 */
+    sites: { featured: featuredSites() },
     serverTime: Date.now(),
   }));
 

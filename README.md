@@ -1,7 +1,8 @@
 # BiliFlow · yt-dlp 批量下载工作台
 
-面向 **哔哩哔哩** 的批量下载 GUI：Fastify 后端 + Vue 3 前端，下载引擎使用本地 `yt-dlp`。
-B 站只是第一个站点适配器，后续站点可以通过新增 Provider 接入，队列 / 批量 / 进度 / 持久化 / 前端都不需要改。
+**B 站优先**的 yt-dlp 批量下载 GUI：Fastify 后端 + Vue 3 前端，下载引擎使用本地 `yt-dlp`。
+B 站是第一个、也是匹配优先级最高的站点适配器；除此之外，**yt-dlp 原版支持的其它网页链接全部可以直接下载**，
+不需要逐个加白名单。站点专属的 URL / 鉴权 / 清晰度规则才需要写 Provider。
 
 > `yt-dlp/` 目录已被 `.gitignore` 忽略，作为本机的下载引擎存在；升级 yt-dlp 时直接替换该目录即可。
 
@@ -11,15 +12,20 @@ B 站只是第一个站点适配器，后续站点可以通过新增 Provider �
 
 - **批量提交**：一次粘贴多行链接，自动去重、逐个解析、建任务
 - **批量预览**：先解析、勾选想要的单集，再入队（适合合集 / 收藏夹）
+- **全站支持**：B 站之外，YouTube、X、Vimeo、TikTok、抖音、微博、小红书等 yt-dlp 原版收录的站点都能直接粘贴下载；
+  输入框下方有「支持站点」快捷入口，可搜索当前 yt-dlp 版本内置的全部站点（B 站固定第一位）
 - **B 站链接全覆盖**：BV/av、`b23.tv` 短链、番剧 `ep/ss`、课程、收藏夹、UP 主合集 / 系列、直播
 - **分 P / 合集展开**：自动拆成独立任务，并用 B 站 view 接口补全分 P 标题、UP 主、时长、封面
 - **画质 / 编码**：最高、4K、2K、1080P、720P、480P、360P、仅音频；H.264 / HEVC / AV1 偏好
+- **编码兼容**：任务行显示实际下载到的编码；AV1 / HEVC 可一键用 H.264 重下（覆盖原文件），
+  修复部分播放器“几秒才动一下 / 只显示关键帧”的问题
 - **附加产物**：CC / AI 字幕、弹幕 XML、封面、`.info.json` 元数据（可选）
 - **登录态**：主界面 Cookie（任意站点，本次批次有效）或设置页长期 B 站 Cookie；B 站需至少含 `SESSDATA`
 - **下载队列**：并发上限、单任务取消、失败重试、批次取消 / 重试、清空记录
 - **实时进度**：SSE 推送，显示百分比、速度、剩余时间、DASH 分段（第几段）
 - **本机持久化**：任务与设置写入 `data/state.json`，重启后保留历史；未完成任务标记为中断
-- **通用兜底**：任何 yt-dlp 支持的站点（YouTube 等）走 Generic Provider，无需适配即可下载
+- **通用适配**：任何 yt-dlp 支持的网页链接都走 Generic Provider，无需适配即可下载；
+  支持不带协议的网址（`youtu.be/...`）和带标题的分享文案，自动从文本里提取链接
 
 ---
 
@@ -91,6 +97,19 @@ downloads/
 
 可在设置中关闭「按平台分文件夹」，或改为任意绝对路径。
 
+### 下载 B 站以外的站点
+
+直接在输入框粘贴链接即可，**不需要切换模式**：
+
+- 支持 yt-dlp 原版收录的全部站点。点输入框下方的「支持站点」可以搜索当前 yt-dlp 版本内置的
+  站点列表（B 站固定第一个），列表会随 yt-dlp 升级自动更新；
+- 也可以粘贴不带协议的网址（`youtu.be/xxx`、`www.youtube.com/watch?v=...`），
+  或带标题 / 表情的分享文案，程序会自动提取其中的链接；
+- B 站专属选项（弹幕、SESSDATA、大会员清晰度）只对 B 站链接生效，其它站点不受影响；
+- 其它站点需要登录时，把该站 Cookie 填到主界面（见下一节），程序会按目标域名生成临时
+  `cookies.txt`，不会把 B 站 Cookie 发给别的站点；
+- 勾选「字幕」时会下载站点提供的字幕，YouTube 等站点还包括自动字幕。
+
 ### 主界面 Cookie（可选）
 
 链接输入框下方有 **「Cookie（可选）」**，适用于本次提交的所有站点：
@@ -125,7 +144,8 @@ downloads/
 B 站 CC / AI 字幕需要登录 Cookie；勾选「字幕」后会下载 `zh-Hans`（中文）、`ai-zh`（中文 AI）和 `en-US`（英文）等可用轨，
 生成与视频同名的 `.srt` 文件。视频本身没有字幕轨时不会生成文件；弹幕需要单独勾选「弹幕」，生成 `.danmaku.xml`。
 
-它用于 1080P+ / 4K、大会员、私享收藏夹、CC / AI 字幕等。**Cookie 明文保存在 `data/state.json` 与
+它用于 1080P+ / 4K、大会员、私享收藏夹、CC / AI 字幕等。其它站点（YouTube、X 等）的 Cookie
+请用主界面的输入框提交，不要写进这里——设置页保存的长期 Cookie 固定按 `.bilibili.com` 生效。**Cookie 明文保存在 `data/state.json` 与
 `data/cookies.txt`，不要提交或分享这些文件；清除登录信息会同时删除 cookies.txt。**
 
 ---
@@ -145,12 +165,14 @@ B 站 CC / AI 字幕需要登录 Cookie；勾选「字幕」后会下载 `zh-Han
 │     │  ├─ queue.ts           并发队列（AbortController）
 │     │  ├─ store.ts           状态持久化 + 重启恢复
 │     │  ├─ events.ts          SSE 广播
+│     │  ├─ sites.ts           支持站点目录（读 yt-dlp 提取器，B 站固定第一）
 │     │  └─ util.ts
 │     ├─ providers/
 │     │  ├─ types.ts           Provider 接口
 │     │  ├─ ytdlpProvider.ts   yt-dlp 通用基类（解析/参数/进度/报错）
 │     │  ├─ bilibili.ts        B 站适配器（URL、鉴权、清晰度、元数据补全）
-│     │  ├─ registry.ts        注册与匹配（generic 兜底）
+│     │  ├─ generic.ts         yt-dlp 全站兜底适配器（链接清洗）
+│     │  ├─ registry.ts        注册与匹配（B 站最优先，generic 兜底）
 │     │  └─ ...
 │     ├─ services/
 │     │  └─ downloadService.ts 批次解析、任务执行、进度解析、取消/重试
@@ -160,7 +182,7 @@ B 站 CC / AI 字幕需要登录 Cookie；勾选「字幕」后会下载 `zh-Han
 │     ├─ App.vue / style.css   布局与设计系统
 │     ├─ store.ts              SSE 客户端 + 状态
 │     ├─ api.ts / types.ts
-│     └─ components/           Composer / BatchCard / TaskRow / PreviewModal / SettingsModal …
+│     └─ components/           Composer / BatchCard / TaskRow / PreviewModal / SitesModal / SettingsModal …
 ├─ scripts/doctor.mjs          环境自检
 ├─ yt-dlp/                     下载引擎源码（gitignored）
 ├─ tools/                      ffmpeg 等本地二进制（gitignored）
@@ -248,12 +270,14 @@ return new ProviderRegistry([new BilibiliProvider(), new ExampleProvider(), new 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/system` | 引擎 / ffmpeg / Provider / 队列状态 |
-| GET | `/api/state` | 全量任务、批次、设置 |
+| GET | `/api/sites` | 支持站点目录：常用站点在前（B 站第一），其余来自当前 yt-dlp 提取器 |
+| GET | `/api/state` | 全量任务、批次、设置、常用站点 |
 | GET / PUT | `/api/settings` | 读取 / 更新设置（Cookie 只回显掩码） |
 | POST | `/api/resolve` | 预览解析，返回分组条目 |
 | POST | `/api/batches` | 创建批次（`urls` 或预览选中的 `items`） |
 | POST | `/api/batches/:id/cancel` | 取消整批 |
 | POST | `/api/batches/:id/retry-failed` | 重试批次内失败 / 取消的任务 |
+| POST | `/api/batches/:id/retry-codec` | 把批次内非 H.264 的任务改用指定编码重下（`{"codec":"h264"}`） |
 | DELETE | `/api/batches/:id` | 删除批次与任务记录（不删文件） |
 | POST | `/api/tasks/:id/cancel` | 取消单个任务 |
 | POST | `/api/tasks/:id/retry` | 重试单个任务 |
@@ -283,14 +307,31 @@ B 站 1080P 及以上是音视频分离的 DASH 流，必须合并。把 `ffmpeg
 **1080P+ / 4K 下载不到**
 1080P60、4K、HDR、Dolby 需要登录，8K 需要大会员。设置 SESSDATA 后重试；同时确认所选编码在源视频中存在（会自动回退）。
 
+**B 站以外的站点下载失败**
+先在「支持站点」里确认该站被当前 yt-dlp 收录；403 / 需要登录时，把该站 Cookie 填到主界面
+（不要填 B 站 SESSDATA）。如果链接能解析但下载报错，把任务上的失败详情和 `yt-dlp -v <链接>`
+的输出一起看；站点改版导致的取流失败通常升级 `yt-dlp/` 目录即可解决。
+
 **412 / 请求被拦截**
 B 站接口限流。等待几分钟再试，或配置 SESSDATA；不要同时开太高的并发（默认 2 个任务、4 个分片）。
+
+**画面每隔几秒才动一下 / 只显示关键帧**
+下载到的文件大概率是 **AV1** 或 **HEVC** 编码，而播放器解不了 AV1（或没有 HEVC 解码器）时，只会显示关键帧，
+看起来就像“几秒才动一下”。新下载的任务行会标出实际编码（AV1 / HEVC / H.264）：
+
+- 单个任务：点任务行上的下载图标「用 H.264 重新下载」，会覆盖原文件；
+- 整个批次：点批次头部的「全部转 H.264」，把非 H.264 的任务批量重下；
+- 或者提交前把「编码偏好」改成 **H.264（兼容优先）**，再重新添加链接。
+
+H.264 兼容性最好；AV1 / HEVC 体积更小，但需要播放器支持。B 站 4K 通常没有 H.264 版本，选 H.264 时会
+自动下可用的最高 H.264 清晰度（一般是 1080P）。
 
 **AV1 合并失败**
 较旧的 ffmpeg 对 AV1 封装支持不完整。把编码偏好改为 H.264，或升级 ffmpeg 5+。
 
 **下载记录在重启后变成失败**
-未完成任务不会自动续传，会被标记为「服务重启，任务已中断」。点击重试即可（已完成的文件 yt-dlp 会跳过）。
+未完成任务不会自动续传，会被标记为「服务重启，任务已中断」。点击重试即可；重试会覆盖同名文件
+（这样换编码 / 换画质重下才会真正生效）。
 
 **端口占用**
 修改 `.env` 的 `PORT`；开发模式下同时修改 `web/vite.config.ts` 的代理目标。

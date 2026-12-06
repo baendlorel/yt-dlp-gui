@@ -222,6 +222,54 @@ a:hover {
   box-shadow: 0 0 0 3px rgba(251, 114, 153, 0.1);
 }
 
+.composer-sites {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.composer-sites-label {
+  color: var(--muted-2);
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  margin-right: 2px;
+}
+
+.site-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 12px;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.site-chip:hover {
+  border-color: rgba(251, 114, 153, 0.45);
+  background: rgba(251, 114, 153, 0.08);
+  color: var(--text);
+}
+
+.site-chip.primary {
+  border-color: rgba(251, 114, 153, 0.5);
+  background: rgba(251, 114, 153, 0.14);
+  color: var(--accent-2);
+  font-weight: 600;
+}
+
+.site-chip.more {
+  background: transparent;
+  color: var(--muted);
+}
+
 .composer-hint {
   display: flex;
   justify-content: space-between;
@@ -783,6 +831,18 @@ a:hover {
   border-color: rgba(90, 169, 255, 0.2);
 }
 
+.task-sub .badge.codec {
+  background: rgba(61, 220, 151, 0.08);
+  color: #63e6b1;
+  border-color: rgba(61, 220, 151, 0.18);
+}
+
+.task-sub .badge.codec.warn {
+  background: rgba(255, 180, 84, 0.1);
+  color: #f2c887;
+  border-color: rgba(255, 180, 84, 0.24);
+}
+
 .task-progress-row {
   display: flex;
   align-items: center;
@@ -1258,6 +1318,160 @@ a:hover {
   text-align: center;
   padding: 30px;
   font-size: 13px;
+}
+
+/* ── 支持站点 ─────────────────────────────────────────── */
+
+.sites-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.sites-search {
+  flex: 1;
+  min-width: 220px;
+}
+
+.sites-meta {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sites-warning {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 11px;
+  margin-bottom: 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 180, 84, 0.22);
+  background: rgba(255, 180, 84, 0.07);
+  color: #f2c887;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.sites-loading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  border-radius: 9px;
+  border: 1px dashed var(--border);
+  background: rgba(9, 12, 18, 0.35);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.sites-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(18, 23, 34, 0.5);
+}
+
+.site-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 13px;
+  border: none;
+  border-top: 1px solid rgba(36, 44, 62, 0.5);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.site-row:first-child {
+  border-top: none;
+}
+
+.site-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.site-row-main {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.site-row-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.site-row-key {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted-2);
+}
+
+.site-row-note {
+  color: var(--warn);
+  font-size: 11px;
+}
+
+.site-row-action {
+  color: var(--accent-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+  opacity: 0.7;
+}
+
+.site-row:hover .site-row-action {
+  opacity: 1;
+}
+
+.site-badge {
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 114, 153, 0.32);
+  background: rgba(251, 114, 153, 0.14);
+  color: var(--accent-2);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.site-badge.soft {
+  border-color: rgba(90, 169, 255, 0.28);
+  background: rgba(90, 169, 255, 0.1);
+  color: #8fc4ff;
+}
+
+.sites-empty {
+  padding: 26px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.sites-more {
+  padding: 10px;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--accent-2);
+  font-size: 12px;
+}
+
+.sites-more:hover {
+  background: rgba(251, 114, 153, 0.08);
 }
 
 /* ── Toast ────────────────────────────────────────────── */

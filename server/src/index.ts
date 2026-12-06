@@ -48,7 +48,7 @@ async function main(): Promise<void> {
       : `  yt-dlp    未就绪：${engine.error}`,
     engine.engine?.ffmpegPath
       ? `  ffmpeg    ${engine.engine.ffmpegVersion}`
-      : '  ffmpeg    未检测到（B 站高清视频需要合并音视频）',
+      : '  ffmpeg    未检测到（B 站等站点的高清视频需要合并音视频）',
     config.serveWeb
       ? `  前端      http://${config.host}:${config.port}/`
       : '  前端      开发模式请另开终端运行 pnpm dev，或执行 pnpm build 后由后端托管',

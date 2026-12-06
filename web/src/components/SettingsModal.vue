@@ -164,7 +164,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
                 min="1"
                 max="16"
               />
-              <span class="hint">DASH 分片并发数，B 站建议 4 左右。</span>
+              <span class="hint">DASH / HLS 分片并发数；B 站建议 4 左右，其它站点过高容易触发限流。</span>
             </div>
             <div class="field">
               <label for="max-items">单个链接最多展开</label>
@@ -176,7 +176,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
                 <input v-model="form.organizeByProvider" type="checkbox" />
                 按平台分文件夹
               </label>
-              <span class="hint">例如 downloads/bilibili/ 与 downloads/generic/。</span>
+              <span class="hint">例如 downloads/bilibili/；其它站点归到 downloads/generic/。</span>
             </div>
           </div>
         </div>
@@ -189,6 +189,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
           </p>
           <p class="section-note">
             这里保存的是长期 B 站登录信息；只想给某一次任务使用，请用主界面的 Cookie 输入框。
+            YouTube、X 等其它站点的 Cookie 也统一在主界面输入框提交（按目标域名生效，不会发给 B 站）。
           </p>
           <div class="cookie-row">
             <textarea
@@ -331,7 +332,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
           <div v-else-if="state.system && !state.system.ffmpeg" class="warning-box" style="margin-top: 12px">
             <AppIcon name="alert" :size="15" style="flex: none; margin-top: 2px" />
             <span>
-              未检测到 ffmpeg。B 站高清视频是音视频分离的 DASH 流，缺少 ffmpeg 无法合并。可把 ffmpeg.exe 放到
+              未检测到 ffmpeg。B 站等站点的高清视频常是音视频分离的 DASH 流，缺少 ffmpeg 无法合并。可把 ffmpeg.exe 放到
               <code>tools/ffmpeg/bin/</code>，或安装后在上方填写路径。
             </span>
           </div>
