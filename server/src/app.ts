@@ -47,7 +47,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     }
     return reply.code(200).send({
       name: 'yt-dlp-gui',
-      message: '后端已启动。开发模式请访问 Vite 地址（默认 http://127.0.0.1:5173），或先执行 pnpm build 由后端托管前端。',
+      message:
+        '后端已启动。开发模式请访问 Vite 地址（默认 http://127.0.0.1:5176），或先执行 pnpm build 由后端托管前端。',
     });
   });
 

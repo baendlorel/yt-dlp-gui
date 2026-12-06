@@ -33,12 +33,12 @@ B 站是第一个、也是匹配优先级最高的站点适配器；除此之外
 
 ### 1. 环境要求
 
-| 依赖 | 说明 |
-| --- | --- |
-| Node.js ≥ 20.19 | 服务端与构建 |
-| pnpm | 包管理器（`npm i -g pnpm`） |
-| yt-dlp 引擎 | 二选一：① `yt-dlp/` 源码 + Python 3.10+；② `yt-dlp.exe` |
-| ffmpeg | B 站高清为 DASH 音视频分离流，合并必需 |
+| 依赖            | 说明                                                    |
+| --------------- | ------------------------------------------------------- |
+| Node.js ≥ 20.19 | 服务端与构建                                            |
+| pnpm            | 包管理器（`npm i -g pnpm`）                             |
+| yt-dlp 引擎     | 二选一：① `yt-dlp/` 源码 + Python 3.10+；② `yt-dlp.exe` |
+| ffmpeg          | B 站高清为 DASH 音视频分离流，合并必需                  |
 
 本仓库自带 `yt-dlp/` 源码。Python 未加入 PATH 时，在 `.env` 中指定：
 
@@ -62,7 +62,7 @@ pnpm install
 cp .env.example .env   # Windows: copy .env.example .env
 pnpm setup:check       # 检查 yt-dlp / Python / ffmpeg
 
-# 开发（后端 8787 + Vite 热更新 5173）
+# 开发（后端 8787 + Vite 热更新 5176）
 pnpm dev
 
 # 生产（构建前端，由后端托管）
@@ -72,7 +72,7 @@ pnpm start
 
 打开：
 
-- 开发：<http://127.0.0.1:5173>
+- 开发：<http://127.0.0.1:5176>
 - 生产：<http://127.0.0.1:8787>
 
 默认只监听 `127.0.0.1`。需要局域网访问时在 `.env` 设置 `HOST=0.0.0.0`（注意：接口没有鉴权）。
@@ -197,17 +197,17 @@ B 站 CC / AI 字幕需要登录 Cookie；勾选「字幕」后会下载 `zh-Han
 真正的取流（WBI 签名、DASH 解析、字幕接口）仍由 yt-dlp 完成，避免在 Node 里重写一套易碎的 B 站协议。
 本项目抽取并产品化的是**站点规则与交互层**：
 
-| 能力 | yt-dlp 原实现 | 本项目位置 |
-| --- | --- | --- |
-| 链接识别 | `yt_dlp/extractor/bilibili.py` 的 `_VALID_URL` | `providers/bilibili.ts` → `match` / `normalize` |
-| `b23.tv` 短链 | GenericIE 跟随跳转 | `resolveShortLink`（先跟随 302 拿最终地址） |
-| 追踪参数清理 | — | `normalize` 只保留 `p/bvid/fid/sid…` |
-| 清晰度档位 | `extract_formats` / `support_formats` 的 qn | `formatArgs` 按 `height` + `vcodec` 过滤，交给 yt-dlp 选流 |
-| 登录态 | `is_logged_in`（SESSDATA） | 主界面 Cookie（批次）/ `settings.cookie` → 按任务写 `--cookies`；B 站固定 `.bilibili.com`，其它站点按注册域 |
-| 分 P / 合集 | `BiliBiliIE` 的 playlist 结构 | `expand` + `x/web-interface/view` 补全分 P 标题（每个稿件一次请求） |
-| 字幕 | `_get_subtitles` 的 `zh-CN/ai-zh` | `--write-subs --sub-langs zh-CN,zh-Hans,zh,ai-zh,en` |
-| 弹幕 | `_get_subtitles` 的 `danmaku` XML | `--write-subs --sub-langs danmaku`（无需登录） |
-| 音视频合并 | yt-dlp + ffmpeg | `--merge-output-format mp4` + `--ffmpeg-location` |
+| 能力          | yt-dlp 原实现                                  | 本项目位置                                                                                                  |
+| ------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 链接识别      | `yt_dlp/extractor/bilibili.py` 的 `_VALID_URL` | `providers/bilibili.ts` → `match` / `normalize`                                                             |
+| `b23.tv` 短链 | GenericIE 跟随跳转                             | `resolveShortLink`（先跟随 302 拿最终地址）                                                                 |
+| 追踪参数清理  | —                                              | `normalize` 只保留 `p/bvid/fid/sid…`                                                                        |
+| 清晰度档位    | `extract_formats` / `support_formats` 的 qn    | `formatArgs` 按 `height` + `vcodec` 过滤，交给 yt-dlp 选流                                                  |
+| 登录态        | `is_logged_in`（SESSDATA）                     | 主界面 Cookie（批次）/ `settings.cookie` → 按任务写 `--cookies`；B 站固定 `.bilibili.com`，其它站点按注册域 |
+| 分 P / 合集   | `BiliBiliIE` 的 playlist 结构                  | `expand` + `x/web-interface/view` 补全分 P 标题（每个稿件一次请求）                                         |
+| 字幕          | `_get_subtitles` 的 `zh-CN/ai-zh`              | `--write-subs --sub-langs zh-CN,zh-Hans,zh,ai-zh,en`                                                        |
+| 弹幕          | `_get_subtitles` 的 `danmaku` XML              | `--write-subs --sub-langs danmaku`（无需登录）                                                              |
+| 音视频合并    | yt-dlp + ffmpeg                                | `--merge-output-format mp4` + `--ffmpeg-location`                                                           |
 
 > 设计取舍：不在 Node 中重写 B 站取流。B 站接口（WBI 签名、412 风控、DASH）变化频繁，交给持续维护的 yt-dlp 更稳；站点差异集中在 Provider 内。
 
@@ -267,24 +267,24 @@ return new ProviderRegistry([new BilibiliProvider(), new ExampleProvider(), new 
 
 ## API
 
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/api/system` | 引擎 / ffmpeg / Provider / 队列状态 |
-| GET | `/api/sites` | 支持站点目录：常用站点在前（B 站第一），其余来自当前 yt-dlp 提取器 |
-| GET | `/api/state` | 全量任务、批次、设置、常用站点 |
-| GET / PUT | `/api/settings` | 读取 / 更新设置（Cookie 只回显掩码） |
-| POST | `/api/resolve` | 预览解析，返回分组条目 |
-| POST | `/api/batches` | 创建批次（`urls` 或预览选中的 `items`） |
-| POST | `/api/batches/:id/cancel` | 取消整批 |
-| POST | `/api/batches/:id/retry-failed` | 重试批次内失败 / 取消的任务 |
-| POST | `/api/batches/:id/retry-codec` | 把批次内非 H.264 的任务改用指定编码重下（`{"codec":"h264"}`） |
-| DELETE | `/api/batches/:id` | 删除批次与任务记录（不删文件） |
-| POST | `/api/tasks/:id/cancel` | 取消单个任务 |
-| POST | `/api/tasks/:id/retry` | 重试单个任务 |
-| POST | `/api/tasks/:id/reveal` | 在资源管理器中定位文件 |
-| DELETE | `/api/tasks/:id` | 移除任务记录 |
-| DELETE | `/api/tasks` | 清空已结束任务 |
-| GET | `/api/events` | SSE：`task` / `task-removed` / `batch` / `batch-removed` / `settings` / `refresh` |
+| 方法      | 路径                            | 说明                                                                              |
+| --------- | ------------------------------- | --------------------------------------------------------------------------------- |
+| GET       | `/api/system`                   | 引擎 / ffmpeg / Provider / 队列状态                                               |
+| GET       | `/api/sites`                    | 支持站点目录：常用站点在前（B 站第一），其余来自当前 yt-dlp 提取器                |
+| GET       | `/api/state`                    | 全量任务、批次、设置、常用站点                                                    |
+| GET / PUT | `/api/settings`                 | 读取 / 更新设置（Cookie 只回显掩码）                                              |
+| POST      | `/api/resolve`                  | 预览解析，返回分组条目                                                            |
+| POST      | `/api/batches`                  | 创建批次（`urls` 或预览选中的 `items`）                                           |
+| POST      | `/api/batches/:id/cancel`       | 取消整批                                                                          |
+| POST      | `/api/batches/:id/retry-failed` | 重试批次内失败 / 取消的任务                                                       |
+| POST      | `/api/batches/:id/retry-codec`  | 把批次内非 H.264 的任务改用指定编码重下（`{"codec":"h264"}`）                     |
+| DELETE    | `/api/batches/:id`              | 删除批次与任务记录（不删文件）                                                    |
+| POST      | `/api/tasks/:id/cancel`         | 取消单个任务                                                                      |
+| POST      | `/api/tasks/:id/retry`          | 重试单个任务                                                                      |
+| POST      | `/api/tasks/:id/reveal`         | 在资源管理器中定位文件                                                            |
+| DELETE    | `/api/tasks/:id`                | 移除任务记录                                                                      |
+| DELETE    | `/api/tasks`                    | 清空已结束任务                                                                    |
+| GET       | `/api/events`                   | SSE：`task` / `task-removed` / `batch` / `batch-removed` / `settings` / `refresh` |
 
 示例：
 
