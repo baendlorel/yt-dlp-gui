@@ -64,8 +64,7 @@ const lines = computed(() =>
 /** 只有输入里确实有 B 站链接时，才提示 SESSDATA / 大会员相关的话术 */
 const hasBilibiliInput = computed(() =>
   lines.value.some(
-    (line) =>
-      /(?:^|\.)bilibili\.com|b23\.tv|bili2233\.cn/i.test(line) || /^(?:BV[0-9A-Za-z]{10}|av\d+)$/i.test(line),
+    (line) => /(?:^|\.)bilibili\.com|b23\.tv|bili2233\.cn/i.test(line) || /^(?:BV[0-9A-Za-z]{10}|av\d+)$/i.test(line),
   ),
 );
 
@@ -174,11 +173,7 @@ async function openPreview(): Promise<void> {
   resolving.value = true;
   try {
     const cookie = batchCookie.value.trim();
-    const { groups } = await api.preview(
-      lines.value,
-      state.settings?.maxPlaylistItems ?? 300,
-      cookie || undefined,
-    );
+    const { groups } = await api.preview(lines.value, state.settings?.maxPlaylistItems ?? 300, cookie || undefined);
     previewGroups.value = groups;
     previewOpen.value = true;
     const failed = groups.filter((group) => group.error).length;
@@ -268,7 +263,7 @@ function pickSite(site: SupportedSite): void {
         <span>任意站点 · 当前页面复用</span>
       </div>
       <div class="composer-cookie-input">
-        <input
+        <textarea
           id="batch-cookie"
           v-model="batchCookie"
           class="input"
@@ -276,17 +271,11 @@ function pickSite(site: SupportedSite): void {
           autocomplete="off"
           spellcheck="false"
           placeholder="粘贴 Cookie 或 cookies.txt 路径；B 站留空则使用设置中保存的登录信息"
-        />
+        ></textarea>
         <button class="btn btn-sm btn-ghost" type="button" @click="showCookie = !showCookie">
           {{ showCookie ? '隐藏' : '显示' }}
         </button>
-        <button
-          v-if="batchCookie"
-          class="icon-btn"
-          type="button"
-          aria-label="清空 Cookie"
-          @click="batchCookie = ''"
-        >
+        <button v-if="batchCookie" class="icon-btn" type="button" aria-label="清空 Cookie" @click="batchCookie = ''">
           <AppIcon name="close" :size="14" />
         </button>
       </div>
@@ -316,9 +305,7 @@ function pickSite(site: SupportedSite): void {
       </div>
 
       <div v-if="quality !== 'audio'" class="field">
-        <label for="codec" title="H.264 兼容性最好；AV1 / HEVC 更省空间，但部分播放器会卡顿">
-          编码偏好
-        </label>
+        <label for="codec" title="H.264 兼容性最好；AV1 / HEVC 更省空间，但部分播放器会卡顿"> 编码偏好 </label>
         <select id="codec" v-model="codec" class="select">
           <option value="h264">H.264（兼容优先）</option>
           <option value="hevc">H.265 / HEVC</option>
@@ -359,11 +346,12 @@ function pickSite(site: SupportedSite): void {
       </div>
 
       <p v-if="quality !== 'audio' && codec !== 'h264'" class="composer-option-hint">
-        当前编码偏 {{ codec === 'hevc' ? 'HEVC' : 'AV1' }}：体积更小，但部分播放器（尤其 Windows 自带播放器）会只显示关键帧，
-        看起来“几秒才动一下”。播放异常时请改选「H.264（兼容优先）」后重新下载。
+        当前编码偏 {{ codec === 'hevc' ? 'HEVC' : 'AV1' }}：体积更小，但部分播放器（尤其 Windows
+        自带播放器）会只显示关键帧， 看起来“几秒才动一下”。播放异常时请改选「H.264（兼容优先）」后重新下载。
       </p>
       <p v-if="subtitles" class="composer-option-hint">
-        下载视频自带的字幕（YouTube 等站点会包含自动字幕）。B 站的 CC / AI 字幕需要有效登录 Cookie；视频本身没有字幕轨时不会生成文件。
+        下载视频自带的字幕（YouTube 等站点会包含自动字幕）。B 站的 CC / AI 字幕需要有效登录
+        Cookie；视频本身没有字幕轨时不会生成文件。
       </p>
       <p
         v-if="subtitles && hasBilibiliInput && !batchCookie.trim() && !state.settings?.hasCookie"
